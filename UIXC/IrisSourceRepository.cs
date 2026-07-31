@@ -1,36 +1,49 @@
 ﻿using Errata;
 using Microsoft.Iris;
 using System.Diagnostics.CodeAnalysis;
+using Microsoft.Iris.Data;
+using Microsoft.Iris.Markup;
 
 namespace UIXC;
 
 public class IrisSourceRepository(IEnumerable<string?> compilands) : ISourceRepository
 {
-    private readonly Dictionary<string, Source?> _sourceCache = compilands
+    private readonly Dictionary<string, Source> _sourceCache = compilands
         .Where(c => c is not null).Cast<string>()
         .Where(c => !c.Contains(Uri.SchemeDelimiter))
-        .Select(c => (c, (Source?)null))
+        .Select(c => (c, CreateSource(c)))
         .ToDictionary();
 
     public IrisSourceRepository(CompilerInput[] compilands, CompilerInput? sharedBinaryDataTable)
-        : this(compilands.Select(c => c.SourceFileName).AsEnumerable().Append(sharedBinaryDataTable.HasValue ? sharedBinaryDataTable.Value.SourceFileName : null))
+        : this(compilands.Select(c => c.SourceFileName).Append(sharedBinaryDataTable?.SourceFileName))
     {
     }
 
     public bool TryGet(string uri, [NotNullWhen(true)] out Source? source)
     {
-        var idStart = uri.IndexOf(Uri.SchemeDelimiter) + Uri.SchemeDelimiter.Length;
-        var id = uri[idStart..];
+        if (_sourceCache.TryGetValue(uri, out source))
+            return true;
         
-        if (!_sourceCache.TryGetValue(id, out source))
-            return false;
-
-        if (source is null)
+        try
         {
-            var sourceText = File.ReadAllText(id);
-            source = _sourceCache[id] = new(id, sourceText);
+            _sourceCache[uri] = source = CreateSource(uri);
         }
-
+        catch
+        {
+            return false;
+        }
+        
         return true;
+    }
+    
+    private static Source CreateSource(string uri)
+    {
+        var resource = ResourceManager.AcquireResource(uri);
+        var loadResult = MarkupLoadResult.Create(uri, resource);
+        if (!loadResult.IsSource)
+            throw new InvalidOperationException($"Resource '{uri}' is not source: {loadResult.GetType().FullName}");
+        
+        var sourceText = System.Text.Encoding.UTF8.GetString(resource.Span);
+        return new Source(uri, sourceText);
     }
 }

@@ -29,10 +29,13 @@ internal record IrisObject(object Object, TypeSchema Type)
             type ??= GuessExpressionReturnType(expr, context);
             return new(obj, type);
         }
-        else if (objIn is SymbolReference symRef && type is null && parentSchema is not null)
+        else if (objIn is SymbolReference { Origin: SymbolOrigin.Properties or SymbolOrigin.Locals } symRef)
         {
-            if (symRef.Origin is SymbolOrigin.Properties or SymbolOrigin.Locals)
-                type = parentSchema.InheritableSymbolsTable.First(sr => sr.Name == symRef.Symbol).Type;
+            while (type is null && parentSchema is not null)
+            {
+                type = parentSchema.InheritableSymbolsTable.FirstOrDefault(sr => sr.Name == symRef.Symbol)?.Type;
+                parentSchema = parentSchema.MarkupTypeBase;
+            }
         }
 
         if (objIn is Disassembler.RawConstantInfo constantInfo)

@@ -179,7 +179,7 @@ public class DecompileCommand : CompilerCommandBase<DecompileCommand.Settings>
         if (!inputPath.Contains("://"))
             inputPath = $"file://{inputPath}";
 
-        var uibLoadResult = MarkupSystem.Load(inputPath, (uint)Random.Shared.Next());
+        var uibLoadResult = MarkupSystem.Load(inputPath, MarkupSystem.RootIslandId);
         uibLoadResult.FullLoad();
         return uibLoadResult;
     }
