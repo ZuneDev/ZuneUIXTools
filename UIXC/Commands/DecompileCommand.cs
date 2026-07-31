@@ -190,7 +190,6 @@ public class DecompileCommand : CompilerCommandBase<DecompileCommand.Settings>
         [CommandArgument(0, "[inputs]")]
         public required string[] Inputs { get; init; }
 
-        // TODO: Enum options
         [Description("The language to decompile to.")]
         [CommandOption("-l|--lang <lang>")]
         public SourceLanguage Language { get; init; } = SourceLanguage.Asm;

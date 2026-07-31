@@ -71,12 +71,6 @@ public class ResxCommand : Command<ResxCommandSettings>
             <assembly alias="System.Windows.Forms" name="System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089" />
         </root>
         """;
-
-    private const string RESX_ITEM_TEMPLATE = """
-        <data name="ABOUTDIALOG" type="System.Resources.ResXFileRef, System.Windows.Forms">
-        	<value>RCDATA\ABOUTDIALOG.uix;System.Byte[], mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
-        </data>
-        """;
 }
 
 public class ResxCommandSettings : CommandSettings
