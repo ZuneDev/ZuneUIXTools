@@ -126,7 +126,8 @@ public partial class Decompiler
             {
                 Console.WriteLine($"Analyzing method declaration `{name}.{method.Name}` @ 0x{method.CodeOffset:X}...");
                 var methodSyntax = DecompileMethodDeclaration(method, export);
-                methodsContent.Add(methodSyntax);
+                if (methodSyntax is not null)
+                    methodsContent.Add(methodSyntax);
             }
 
             if (methodsContent.Count > 0)

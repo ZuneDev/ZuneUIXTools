@@ -436,6 +436,10 @@ partial class Decompiler
 
     private MethodDeclarationSyntax DecompileMethodDeclaration(MarkupMethodSchema method, MarkupTypeSchema export)
     {
+        // Maxed out code offest means... something. Not sure what, but this decompiler can't do anything with it yet
+        if (method.CodeOffset is uint.MaxValue)
+            return null;
+        
         var targetType = export.ResolveScriptId(method.CodeOffset, out var offset);
         var methodBody = DecompileMethod(offset, export);
 
