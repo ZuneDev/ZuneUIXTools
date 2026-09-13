@@ -1,5 +1,4 @@
-﻿using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
+﻿using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.Iris.Asm;
 using Microsoft.Iris.Debug.Symbols;
 using Microsoft.Iris.DecompXml.Mock;
@@ -8,8 +7,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
-using System.Text;
-using System.Xml;
 using System.Xml.Linq;
 
 namespace Microsoft.Iris.DecompXml;
@@ -40,8 +37,15 @@ public partial class Decompiler
     {
         XElement xRoot = new(_nsUix + "UIX", new XAttribute("xmlns", _nsUix));
 
+        foreach (var dataMapping in _context.LoadResult.DataMappingsTable ?? [])
+        {
+            Console.WriteLine($"Skipping unsupported item: Data mapping {dataMapping.Provider}, {_context.GetQualifiedName(dataMapping.TargetType)}");
+        }
+
         foreach (var export in _context.LoadResult.ExportTable.Cast<MarkupTypeSchema>())
         {
+            Console.WriteLine($"Analyzing {_context.GetQualifiedName(export)}...");
+            
             var name = export.Name;
 
             XElement xExport = new(_nsUix + export.MarkupType.ToString(),
@@ -73,19 +77,27 @@ public partial class Decompiler
             }
 
             if (export.InitializePropertiesOffset is not uint.MaxValue)
+            {
+                Console.WriteLine($"Analyzing property initialization @ 0x{export.InitializePropertiesOffset:X} for {name}...");
                 AnalyzeMethodForInit(export.InitializePropertiesOffset, xExport, export, name + "_prop");
+            }
 
             if (export.InitializeLocalsInputOffset is not uint.MaxValue)
+            {
+                Console.WriteLine($"Analyzing locals initialization @ 0x{export.InitializeLocalsInputOffset:X} for {name}...");
                 AnalyzeMethodForInit(export.InitializeLocalsInputOffset, xExport, export, name + "_locl");
+            }
 
             foreach (var offset in export.InitialEvaluateOffsets ?? [])
             {
+                Console.WriteLine($"Analyzing initial evaluate @ 0x{offset:X} for {name}...");
                 var syntaxTree = DecompileScript(offset, export);
                 _context.SetScriptContent(export, offset, syntaxTree);
             }
 
             foreach (var offset in export.FinalEvaluateOffsets ?? [])
             {
+                Console.WriteLine($"Analyzing final evaluate @ 0x{offset:X} for {name}...");
                 var statements = DecompileMethod(offset, export);
                 AddMethodAttribute(statements, "FinalEvaluate");
                 _context.SetScriptContent(export, offset, CreateTree(statements, offset));
@@ -93,6 +105,7 @@ public partial class Decompiler
 
             foreach (var offset in export.RefreshGroupOffsets ?? [])
             {
+                Console.WriteLine($"Analyzing refresh group @ 0x{offset:X} for {name}...");
                 AnalyzeRefreshMethod(offset, export, $"{name}_rfsh_0x{offset:X}");
             }
             
@@ -111,6 +124,7 @@ public partial class Decompiler
 
             foreach (var method in export.Methods.OfType<MarkupMethodSchema>())
             {
+                Console.WriteLine($"Analyzing method declaration `{name}.{method.Name}` @ 0x{method.CodeOffset:X}...");
                 var methodSyntax = DecompileMethodDeclaration(method, export);
                 methodsContent.Add(methodSyntax);
             }
@@ -126,7 +140,10 @@ public partial class Decompiler
             }
 
             if (export.InitializeContentOffset is not uint.MaxValue)
+            {
+                Console.WriteLine($"Analyzing content initialization @ 0x{export.InitializeContentOffset:X} for {name}...");
                 AnalyzeMethodForInit(export.InitializeContentOffset, xExport, export, name + "_cont");
+            }
 
             xRoot.Add(xExport);
         }
@@ -280,9 +297,7 @@ public partial class Decompiler
 
                         // Ensure stack is in valid state
                         var isPeek = instruction.OpCode is OpCode.JumpIfFalsePeek or OpCode.JumpIfTruePeek or OpCode.JumpIfNullPeek;
-                        if (isPeek)
-                            stack.Peek();
-                        else
+                        if (!isPeek)
                             stack.Pop();
                         break;
 
