@@ -195,8 +195,21 @@ public partial class Decompiler
                         break;
 
                     case OpCode.ConstructObject:
-                        var typeToCtor = _context.GetImportedType(instruction.Operands.ElementAt(0));
-                        var xObj = new XElement(_context.GetXName(typeToCtor)).WithOffset(instruction);
+                    case OpCode.ConstructObjectIndirect:
+                        XName constructedObjName;
+                        TypeSchema typeToCtor = null;
+                        if (instruction.OpCode is OpCode.ConstructObjectIndirect)
+                        {
+                            // TODO: Is this how COBJI is supposed to work?
+                            constructedObjName = stack.Pop().ToString();
+                        }
+                        else
+                        {
+                            typeToCtor = _context.GetImportedType(instruction.Operands.ElementAt(0));
+                            constructedObjName = _context.GetXName(typeToCtor);
+                        }
+                        
+                        var xObj = new XElement(constructedObjName).WithOffset(instruction);
                         stack.Push(new IrisObject(xObj, typeToCtor));
                         break;
 
@@ -212,8 +225,21 @@ public partial class Decompiler
                         var symbolIndex = (ushort)instruction.Operands.ElementAt(0).Value;
                         stack.Push(initType.SymbolReferenceTable[symbolIndex]);
                         break;
+                    
+                    case OpCode.WriteSymbol:
+                    case OpCode.WriteSymbolPeek:
+                        var value = instruction.OpCode is OpCode.WriteSymbol ? stack.Pop() : stack.Peek();
+                        var symbol = instruction.Operands.ElementAt(0).Value;
+                        break;
 
                     case OpCode.PropertyInitialize:
+                    case OpCode.PropertyInitializeIndirect:
+                        if (instruction.OpCode is OpCode.PropertyInitializeIndirect)
+                        {
+                            // TODO: Is there anything we're supposed to do with this?
+                            var propTypeInit = stack.Pop();
+                        }
+                        
                         var propertyToInit = _context.GetImportedProperty(instruction.Operands.ElementAt(0));
                         var newPropValue = stack.Pop();
 
@@ -247,16 +273,7 @@ public partial class Decompiler
 
                     case OpCode.PropertyListAdd:
                         var valueToAdd = stack.Pop();
-                        TypeSchema valueToAddType = null;
-
-                        if (valueToAdd is SymbolReference symRef)
-                        {
-                            valueToAddType = initType.InheritableSymbolsTable?
-                                .FirstOrDefault(s => s.Name == symRef.Symbol)?
-                                .Type;
-                        }
-
-                        var valueToAddObj = IrisObject.Create(valueToAdd, valueToAddType, _context, initType);
+                        var valueToAddObj = IrisObject.Create(valueToAdd, null, _context, initType);
 
                         var targetInstance2 = (XElement)ToXmlFriendlyObject(stack.Peek());
 
@@ -269,8 +286,10 @@ public partial class Decompiler
                             if (valueToAddObj.Type is null)
                             {
                                 var valueRuntimeType = targetListProperty.PropertyType.RuntimeType.GetGenericArguments().FirstOrDefault();
-                                valueToAddType = _context.ImportTables.TypeImports.FirstOrDefault(t => t.RuntimeType == valueRuntimeType);
-                                valueToAddObj = valueToAddObj with { Type = valueToAddType };
+                                valueToAddObj = valueToAddObj with
+                                {
+                                    Type = _context.ImportTables.TypeImports.FirstOrDefault(t => t.RuntimeType == valueRuntimeType)
+                                };
                             }
 
                             xListItem = PropertyListAddOnXElement(targetInstance2, targetListProperty, valueToAddObj);
@@ -283,10 +302,13 @@ public partial class Decompiler
                         xListItem.SetOffset(instruction);
                         break;
 
-                    case OpCode.InitializeInstance:
                     case OpCode.JumpIfDictionaryContains:
                     case OpCode.ConstructListenerStorage:
                         // These instructions are inconsequential for determining how objects are initialized
+                        break;
+                    
+                    case OpCode.InitializeInstanceIndirect:
+                        var initInstanceType = stack.Pop();
                         break;
 
                     case OpCode.Jump:
@@ -464,11 +486,14 @@ public partial class Decompiler
     {
         var xDictionaryEntry = PropertyListAddOnXElement(xDictionary, value);
 
-        // Insert the Name attribute (make sure it's always first)
-        var attributes = xDictionaryEntry.Attributes().ToArray();
-        xDictionaryEntry.RemoveAttributes();
-        xDictionaryEntry.Add(new XAttribute("Name", key));
-        xDictionaryEntry.Add(attributes);
+        if (xDictionaryEntry.Attribute("Name") is null)
+        {
+            // Insert the Name attribute (make sure it's always first)
+            var attributes = xDictionaryEntry.Attributes().ToArray();
+            xDictionaryEntry.RemoveAttributes();
+            xDictionaryEntry.Add(new XAttribute("Name", key));
+            xDictionaryEntry.Add(attributes);
+        }
 
         return xDictionaryEntry;
     }

@@ -59,14 +59,25 @@ internal record IrisObject(object Object, TypeSchema Type)
             // TODO: Handle invocation of instance methods
             try
             {
-                ExpressionSyntax sourceExpr = expr;
+                var sourceExpr = expr;
+                QualifiedTypeName sourceTypeName = null;
 
                 Stack<ArgumentListSyntax> argumentLists = [];
                 List<NameSyntax> names = [];
 
-                while (sourceExpr is not NameSyntax)
+                while (sourceTypeName is null)
                 {
-                    if (sourceExpr is MemberAccessExpressionSyntax innerSourceExpr)
+                    if (sourceExpr is NameSyntax innerNameExpr)
+                    {
+                        sourceTypeName = QualifiedTypeName.Parse(innerNameExpr.ToString());
+                    }
+                    else if (sourceExpr is CastExpressionSyntax innerCastExpr)
+                    {
+                        // Cast expressions explicitly specify the type
+                        sourceTypeName = QualifiedTypeName.Parse(innerCastExpr.Type.ToString());
+                    }
+                    
+                    else if (sourceExpr is MemberAccessExpressionSyntax innerSourceExpr)
                     {
                         names.Add(innerSourceExpr.Name);
                         sourceExpr = innerSourceExpr.Expression;
@@ -76,14 +87,23 @@ internal record IrisObject(object Object, TypeSchema Type)
                         argumentLists.Push(innerInvocationExpr.ArgumentList);
                         sourceExpr = innerInvocationExpr.Expression;
                     }
+                    else if (sourceExpr is ParenthesizedExpressionSyntax innerParenExpr)
+                    {
+                        sourceExpr = innerParenExpr.Expression;
+                    }
+                    else
+                    {
+                        // Clearly we don't know how to handle this expression,
+                        // break so we don't get into an infinite loop
+                        break;
+                    }
                 }
 
-                if (sourceExpr is not NameSyntax sourceName)
+                if (sourceTypeName is null)
                     return null;
 
                 names.Reverse();
 
-                var sourceTypeName = QualifiedTypeName.Parse(sourceName.ToString());
                 var sourceType = ctx.GetImportedType(sourceTypeName);
 
                 foreach (var name in names)
