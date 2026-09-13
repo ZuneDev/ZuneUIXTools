@@ -1,9 +1,7 @@
 ﻿using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Extensions;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.Iris.Asm.Models;
-using Microsoft.Iris.Debug.Symbols;
 using Microsoft.Iris.DecompXml.Extensions;
 using Microsoft.Iris.DecompXml.Mock;
 using Microsoft.Iris.Markup;
@@ -39,7 +37,6 @@ partial class Decompiler
 
         HashSet<uint> foreachLoopHeadOffsets = [];
         
-        Stack<uint> nullCoalesceHeadOffsets = [];
         Stack<uint> nullCoalesceEndOffsets = [];
         Stack<ExpressionSyntax> nullCoalesceExpressions = [];
 
@@ -280,7 +277,6 @@ partial class Decompiler
                         var nullCoalesceOffset = (uint)instruction.Operands.First().Value;
                         
                         nullCoalesceExpressions.Push(initialCoalesceExpression);
-                        nullCoalesceHeadOffsets.Push(nullCoalesceOffset);
                         break;
 
                     case OpCode.JumpIfFalse:
