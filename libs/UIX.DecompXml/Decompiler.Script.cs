@@ -803,6 +803,17 @@ partial class Decompiler
                     TypePattern(IrisExpression.ToSyntax(typeToCheckFor, _context))
                 ));
                 break;
+            
+            case OpCode.As:
+                typeToCheckFor = _context.GetImportedType(instruction.Operands.First());
+                objToCheck = stack.Pop();
+                
+                stack.Push(BinaryExpression(
+                    SyntaxKind.AsExpression,
+                    IrisExpression.ToSyntax(objToCheck, offset, _context),
+                    IrisExpression.ToSyntax(typeToCheckFor, _context)
+                ));
+                break;
 
             case OpCode.TypeOf:
                 var typeOfSchema = _context.GetImportedType(instruction.Operands.First());
