@@ -35,9 +35,13 @@ partial class Decompiler
         var cfa = new ControlFlowAnalyzer(methodBody);
         var controlBlocks = cfa.ControlBlocks;
         var dotGraph = cfa.SerializeToGraphviz();
-        Console.WriteLine(dotGraph);
+        //Console.WriteLine(dotGraph);
 
         HashSet<uint> foreachLoopHeadOffsets = [];
+        
+        Stack<uint> nullCoalesceHeadOffsets = [];
+        Stack<uint> nullCoalesceEndOffsets = [];
+        Stack<ExpressionSyntax> nullCoalesceExpressions = [];
 
         Dictionary<string, TypeSchema> scopedLocals = [];
         Stack<object> stack = new();
@@ -48,6 +52,18 @@ partial class Decompiler
 
             var opCode = instruction.OpCode;
             var offset = instruction.Offset;
+                
+            if (nullCoalesceEndOffsets.TryPeek(out var nullCoalesceEndOffset)
+                && offset == nullCoalesceEndOffset)
+            {
+                nullCoalesceEndOffsets.Pop();
+                var initialNullExpression = nullCoalesceExpressions.Pop();
+                var alternativeNullExpression = IrisExpression.ToSyntax(stack.Pop(), offset, _context);
+
+                var nullCoalescingExpr = BinaryExpression(SyntaxKind.CoalesceExpression,
+                    initialNullExpression, alternativeNullExpression);
+                stack.Push(nullCoalescingExpr);
+            }
 
             try
             {
@@ -257,6 +273,15 @@ partial class Decompiler
 
                         stack.Push(Parenthesize(castExpr).WithOffset(offset));
                         break;
+                    
+                    case OpCode.JumpIfNullPeek:
+                        // Used only in null-coalescing expressions
+                        var initialCoalesceExpression = IrisExpression.ToSyntax(stack.Peek(), offset, _context);
+                        var nullCoalesceOffset = (uint)instruction.Operands.First().Value;
+                        
+                        nullCoalesceExpressions.Push(initialCoalesceExpression);
+                        nullCoalesceHeadOffsets.Push(nullCoalesceOffset);
+                        break;
 
                     case OpCode.JumpIfFalse:
                     case OpCode.JumpIfFalsePeek:
@@ -294,6 +319,13 @@ partial class Decompiler
                     case OpCode.Jump:
                         var jumpOffset = (uint)instruction.Operands.First().Value;
 
+                        if (methodBody[i - 1].OpCode is OpCode.JumpIfNullPeek)
+                        {
+                            // Part of a null-coalescing expression, not a for loop
+                            nullCoalesceEndOffsets.Push(jumpOffset);
+                            break;
+                        }
+
                         CodeBlock currentForEachBlock = null;
                         ForEachBlockInfo jmpForEachBlockInfo = null;
 
@@ -324,12 +356,27 @@ partial class Decompiler
                             if (currentForEachBlock is not null && currentForEachBlock.EndOffset < jumpOffset)
                             {
                                 cfa.AppendToBlock(BreakStatement().WithOffset(offset));
+                                break;
+                            }
+                            
+                            // Not a loop, but part of an if block
+                            var jumpTargetInstruction = methodBody.AsEnumerable()
+                                .First(i2 => i2.Offset == jumpOffset);
+                            var currentControlBlock = controlBlocks
+                                .First(b => b.Body.Last().Offset == offset);
+                            
+                            if (jumpTargetInstruction.OpCode is OpCode.ReturnValue or OpCode.ReturnVoid
+                                && currentControlBlock.Body[..^1].All(i2 => i2.OpCode is OpCode.ClearSymbol))
+                            {
+                                // Part of a non-trailing return statement
+                                cfa.BlockStack.Peek().Statements.Add(ReturnStatement());
                             }
                             else
                             {
-                                // End of if block, skipping over else block
+                                // End of an if block, where it skips over else block
 
-                                // Figure out where the else block ends by searching for the last instruction we skip
+                                // Figure out where the else block ends by searching for the last instruction
+                                // jumped over
                                 var elseBlockEndOffset = methodBody.AsEnumerable()
                                     .Reverse()
                                     .SkipWhile(i2 => i2.Offset >= jumpOffset)
@@ -374,15 +421,13 @@ partial class Decompiler
             }
             catch (Exception ex)
             {
-                Console.WriteLine("oopsie");
-                return null;
                 throw new Exception($"Failed to decompile instruction `{instruction}` @ 0x{instruction.Offset:X} in script for {export.Name}", ex);
             }
         }
 
         if (cfa.BlockStack.Count > 1)
             throw new InvalidOperationException($"Failed to decompile script for {export.Name}, more than one top-level code block");
-        else if (cfa.BlockStack.Count < 0)
+        if (cfa.BlockStack.Count < 0)
             throw new InvalidOperationException($"Failed to decompile script for {export.Name}, no top-level code blocks");
 
         // Unwrap top-most block to avoid extra curly braces around entire script

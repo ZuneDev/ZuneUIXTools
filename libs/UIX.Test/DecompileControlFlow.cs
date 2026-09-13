@@ -33,6 +33,11 @@ public class DecompileControlFlow
     [InlineData("cfa_foreach06")]
     [InlineData("cfa_foreach07")]
     public async Task Foreach(string testId) => await TestDecompile(testId);
+    
+    [Theory]
+    [InlineData("cfa_nontrailing-return_foreach01")]
+    [InlineData("cfa_nontrailing-return_if-elseif-else01")]
+    public async Task NonTrailingReturn(string testId) => await TestDecompile(testId);
 
     private async Task TestDecompile(string fileNameWithoutExtension)
     {
@@ -43,9 +48,10 @@ public class DecompileControlFlow
         var decompiler = Decompiler.Load(sourceLoadResult);
         var uixDocAc = decompiler.Decompile();
 
-        var uixScriptAc = uixDocAc.Descendants()
-            .Where(e => e.Name.LocalName == "Script")
-            .FirstOrDefault()?.Value;
+        var uixScriptAc = uixDocAc
+            .Descendants()
+            .FirstOrDefault(e => e.Name.LocalName == "Script")?
+            .Value;
         Assert.NotNull(uixScriptAc);
         _output.WriteLine(uixScriptAc);
     }
