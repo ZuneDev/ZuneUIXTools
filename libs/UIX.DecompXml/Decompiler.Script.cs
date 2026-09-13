@@ -10,7 +10,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
-
+using Microsoft.CodeAnalysis.Operations;
 using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 
 namespace Microsoft.Iris.DecompXml;
@@ -102,22 +102,22 @@ partial class Decompiler
                         break;
 
                     case OpCode.MethodInvokePeek:
-                        // Ignore MoveNext calls when in a foreach loop, as long as we haven't already initialized this loop
-                        if (!cfa.TryPeekBlockInfo<ForEachBlockInfo>(out var forEachBlockInfo1) || forEachBlockInfo1.Type is not null)
-                            goto default;
-
                         var methodSchemaPeek = _context.GetImportedMethod(instruction.Operands.First());
 
                         // `bool MoveNext()` marks the start of a foreach loop
-                        if (!methodSchemaPeek.Name.Equals("MoveNext", StringComparison.InvariantCulture)
-                            || methodSchemaPeek.IsStatic
-                            || methodSchemaPeek.ParameterTypes.Length != 0
-                            || methodSchemaPeek.ReturnType != UIXTypes.MapIDToType(UIXTypeID.Boolean))
+                        if (methodSchemaPeek.Name.Equals("MoveNext", StringComparison.InvariantCulture)
+                            && !methodSchemaPeek.IsStatic
+                            && methodSchemaPeek.ParameterTypes.Length == 0
+                            && methodSchemaPeek.ReturnType == UIXTypes.MapIDToType(UIXTypeID.Boolean))
                         {
-                            goto default;
+                            // Ignore MoveNext calls when in a foreach loop, as long as we haven't already initialized this loop
+                            if (!cfa.TryPeekBlockInfo<ForEachBlockInfo>(out var forEachBlockInfo1) || forEachBlockInfo1.Type is not null)
+                                goto default;
+                            
+                            break;
                         }
-
-                        break;
+                        
+                        goto default;
 
                     case OpCode.PushConstant:
                         var constant = _context.GetConstant(instruction.Operands.First());
@@ -726,25 +726,32 @@ partial class Decompiler
                     parameters[parameterCount] = Argument(parameter);
                 }
 
-                bool isStatic = opCode is OpCode.MethodInvokeStatic or OpCode.MethodInvokeStaticPushLastParam;
-                bool peek = opCode is OpCode.MethodInvokePeek;
-                bool pushLastParam = opCode is OpCode.MethodInvokePushLastParam or OpCode.MethodInvokeStaticPushLastParam;
-
                 var targetObj = opCode switch
                 {
                     OpCode.MethodInvokeStatic or
                     OpCode.MethodInvokeStaticPushLastParam => methodSchema.Owner,
-                    _ when peek => stack.Peek(),
+                    OpCode.MethodInvokePeek => stack.Peek(),
                     _ => stack.Pop(),
                 };
 
                 var methodTargetExpression = IrisExpression.ToSyntax(targetObj, offset, _context);
 
                 ExpressionSyntax methodResult;
-                if ((methodSchema.Owner == _listType || methodSchema.Owner == _dictionaryType) && methodSchema.Name == "get_Item")
+                if ((methodSchema.Owner == _listType || methodSchema.Owner == _dictionaryType)
+                    && methodSchema.Name.Equals("get_Item", StringComparison.InvariantCulture))
                 {
                     // Use brackets for list and dictionary indexing
                     methodResult = ElementAccessExpression(methodTargetExpression, BracketedArgumentList([.. parameters]));
+                }
+                else if (methodSchema.Owner == _dictionaryType
+                    && methodSchema.Name.Equals("set_Item", StringComparison.InvariantCulture)
+                    && parameters.Length is 2)
+                {
+                    // Use brackets for dictionary assignments
+                    methodResult = AssignmentExpression(
+                        SyntaxKind.SimpleAssignmentExpression,
+                        ElementAccessExpression(methodTargetExpression, BracketedArgumentList([parameters[0]])),
+                        parameters[1].Expression);
                 }
                 else
                 {
@@ -764,7 +771,7 @@ partial class Decompiler
                     cfa?.AppendToBlock(ExpressionStatement(methodResult));
                 }
 
-                if (pushLastParam)
+                if (opCode is OpCode.MethodInvokePushLastParam or OpCode.MethodInvokeStaticPushLastParam)
                 {
                     stack.Push(parameters[^1].Expression);
                 }
