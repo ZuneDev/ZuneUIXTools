@@ -430,14 +430,20 @@ partial class Decompiler
         return cfa.BlockStack.Pop().Statements;
     }
 
-    private MethodDeclarationSyntax DecompileMethodDeclaration(MarkupMethodSchema method, MarkupTypeSchema export)
+    private MethodDeclarationSyntax DecompileMethodDeclaration(MarkupMethodSchema exportedMethod, MarkupTypeSchema exportedType)
     {
-        // Maxed out code offest means... something. Not sure what, but this decompiler can't do anything with it yet
-        if (method.CodeOffset is uint.MaxValue)
-            return null;
+        var method = exportedMethod;
         
-        var targetType = export.ResolveScriptId(method.CodeOffset, out var offset);
-        var methodBody = DecompileMethod(offset, export);
+        // Virtual method schemas don't immediately contain the code and do not have a valid script ID
+        if (method.IsVirtual)
+        {
+            method = method.FindVirtualMethod(exportedType);
+            if (method.Owner != exportedType)
+                return null;
+        }
+        
+        var implementingType = MarkupTypeSchema.ResolveScriptId(exportedType, method.CodeOffset, out var offset);
+        var methodBody = DecompileMethod(offset, exportedType);
 
         var parameters = method.ParameterTypes
             .Zip(method.ParameterNames, (t, n) => Parameter(Identifier(n)).WithType(IrisExpression.ToSyntax(t, _context)));
@@ -445,17 +451,15 @@ partial class Decompiler
         var modifiers = new SyntaxTokenList();
         
         // See ValidateMethod for handling of virtual and override keywords
-        if (method.IsVirtual)
+        if (exportedMethod.IsVirtual)
             modifiers.Add(Token(SyntaxKind.VirtualKeyword));
-        else if (((MarkupTypeSchema)method.Owner).VirtualMethods.Contains(method))
+        else if (implementingType.VirtualMethods.Contains(method))
             modifiers.Add(Token(SyntaxKind.OverrideKeyword));
 
-        var methodDeclaration = MethodDeclaration(
-            IrisExpression.ToSyntax(method.ReturnType, _context),
-            method.Name
-        );
-
-        return methodDeclaration
+        return MethodDeclaration(
+                IrisExpression.ToSyntax(method.ReturnType, _context),
+                method.Name
+            )
             .WithParameterList(ParameterList([..parameters]))
             .WithBody(Block(methodBody))
             .WithModifiers(modifiers);
