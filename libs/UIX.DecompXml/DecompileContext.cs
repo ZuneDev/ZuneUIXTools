@@ -152,6 +152,9 @@ internal class DecompileContext
 
     public XName GetXName(TypeSchema schema)
     {
+        if (schema is null)
+            throw new ArgumentNullException(nameof(schema), "A type schema is required to get an XML name");
+        
         var prefix = MapNamespaceToPrefix(schema.Owner.Uri);
         var ns = _namespaces[prefix ?? ""];
 
@@ -162,6 +165,17 @@ internal class DecompileContext
             name = name[..genericIndex];
 
         return ns + name;
+    }
+    
+    public TypeSchema GetTypeSchemaFromRuntimeType(Type runtimeType)
+    {
+        if (runtimeType is null)
+            throw new ArgumentNullException(nameof(runtimeType), "A runtime type is required to get a type schema");
+
+        var uri = $"assembly://{runtimeType.Assembly.GetName().Name}/{runtimeType.Namespace}";
+        var nsPrefix = MapNamespaceToPrefix(uri);
+        var typeName = new QualifiedTypeName(nsPrefix, runtimeType.Name);
+        return GetImportedType(typeName);
     }
 
     private void GenerateNamespaces()

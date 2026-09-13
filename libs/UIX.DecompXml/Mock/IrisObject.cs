@@ -1,4 +1,5 @@
-﻿using Microsoft.CodeAnalysis.CSharp;
+﻿using System;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.Iris.Asm;
 using Microsoft.Iris.Asm.Models;
@@ -26,7 +27,7 @@ internal record IrisObject(object Object, TypeSchema Type)
         }
         else if (objIn is ExpressionSyntax expr)
         {
-            type ??= GuessExpressionReturnType(expr, context);
+            type ??= GuessExpressionReturnType(expr, context, parentSchema);
             return new(obj, type);
         }
         else if (objIn is SymbolReference { Origin: SymbolOrigin.Properties or SymbolOrigin.Locals } symRef)
@@ -49,32 +50,38 @@ internal record IrisObject(object Object, TypeSchema Type)
         return new(obj, type);
     }
 
-    private static TypeSchema GuessExpressionReturnType(ExpressionSyntax expr, DecompileContext ctx)
+    private static TypeSchema GuessExpressionReturnType(ExpressionSyntax expr,
+        DecompileContext ctx, MarkupTypeSchema parentSchema)
     {
         if (expr is ParenthesizedExpressionSyntax parenExpr)
             expr = parenExpr.Expression;
 
         if (expr is InvocationExpressionSyntax or MemberAccessExpressionSyntax)
         {
-            // TODO: Handle invocation of instance methods
             try
             {
                 var sourceExpr = expr;
-                QualifiedTypeName sourceTypeName = null;
+                TypeSchema sourceType = null;
 
                 Stack<ArgumentListSyntax> argumentLists = [];
                 List<NameSyntax> names = [];
 
-                while (sourceTypeName is null)
+                while (sourceType is null)
                 {
                     if (sourceExpr is NameSyntax innerNameExpr)
                     {
-                        sourceTypeName = QualifiedTypeName.Parse(innerNameExpr.ToString());
+                        var sourceTypeName = QualifiedTypeName.Parse(innerNameExpr.ToString());
+                        sourceType = ctx.GetImportedType(sourceTypeName);
                     }
                     else if (sourceExpr is CastExpressionSyntax innerCastExpr)
                     {
                         // Cast expressions explicitly specify the type
-                        sourceTypeName = QualifiedTypeName.Parse(innerCastExpr.Type.ToString());
+                        var sourceTypeName = QualifiedTypeName.Parse(innerCastExpr.Type.ToString());
+                        sourceType = ctx.GetImportedType(sourceTypeName);
+                    }
+                    else if (sourceExpr is ThisExpressionSyntax)
+                    {
+                        sourceType = parentSchema;
                     }
                     
                     else if (sourceExpr is MemberAccessExpressionSyntax innerSourceExpr)
@@ -99,12 +106,10 @@ internal record IrisObject(object Object, TypeSchema Type)
                     }
                 }
 
-                if (sourceTypeName is null)
+                if (sourceType is null)
                     return null;
 
                 names.Reverse();
-
-                var sourceType = ctx.GetImportedType(sourceTypeName);
 
                 foreach (var name in names)
                 {
@@ -117,15 +122,32 @@ internal record IrisObject(object Object, TypeSchema Type)
                         continue;
                     }
 
+                    if (sourceType.SupportsCanonicalInstance)
+                    {
+                        var canonicalInstance = sourceType.FindCanonicalInstance(memberName);
+                        if (canonicalInstance is not null)
+                        {
+                            sourceType = ctx.GetTypeSchemaFromRuntimeType(canonicalInstance.GetType());
+                            continue;
+                        }
+                    }
+
                     var argumentList = argumentLists.Pop();
 
-                    // Try to disambiguate overloads using number of parameters
-                    var parameterCount = argumentList.Arguments.Count;
+                    var objectType = UIXTypes.MapIDToType(UIXTypeID.Object);
+                    var argumentTypes = argumentList.Arguments
+                        .Select(a => GuessExpressionReturnType(a.Expression, ctx, parentSchema))
+                        .Select(at => at ?? objectType)
+                        .ToArray();
+                    
+                    var method = sourceType.FindMethodDeep(memberName, argumentTypes);
+                    if (method is not null)
+                    {
+                        sourceType = method.ReturnType;
+                        continue;
+                    }
 
-                    var method = sourceType.Methods.FirstOrDefault(
-                        m => m.Name == memberName && m.ParameterTypes.Length == parameterCount);
-
-                    sourceType = method.ReturnType;
+                    throw new InvalidOperationException($"Could not find property or method '{memberName}' on type '{sourceType.Name}'");
                 }
 
                 return sourceType;
@@ -154,7 +176,7 @@ internal record IrisObject(object Object, TypeSchema Type)
 
                 SyntaxKind.ArgListExpression or
                 SyntaxKind.DefaultLiteralExpression or
-                _ => throw new System.NotImplementedException(),
+                _ => throw new NotImplementedException(),
             };
         }
         else if (expr is ObjectCreationExpressionSyntax newExpr)
