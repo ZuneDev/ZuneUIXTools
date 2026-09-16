@@ -23,6 +23,10 @@ internal class Program
                 .WithAlias("dbg")
                 .WithDescription("Starts an Iris debugger client.");
 
+            config.AddCommand<ResolveSymbolCommand>("resolve-symbol")
+                .WithAlias("symres")
+                .WithDescription("Maps between source line & column and compiled offsets using source maps.");
+
             config.AddCommand<ResxCommand>("resx")
                 .WithDescription("Generates a RESX file compatible with the CLR DLL resource loader.");
 
