@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.IO.Pipes;
 using System.Text;
@@ -7,22 +7,52 @@ namespace Microsoft.Iris.DebugAdapter;
 
 public static class ConnectionStringHelper
 {
-    private static readonly bool _useDuplex = false;
+    /// <summary>
+    /// Passing this as the connection string tells the server to generate its own pipe
+    /// name and report the resolved, OS-native path back over stdout (see <see cref="PipeReadyPrefix"/>)
+    /// instead of requiring the caller to pick a name up front.
+    /// </summary>
+    private const string AutoPipeSentinel = "pipe";
+
+    /// <summary>
+    /// Stdout line prefix used to announce the named pipe's resolved OS path once it has been
+    /// created (bound/listening) and is safe to connect to. A launcher (e.g. the VS Code
+    /// extension) should read this line before attempting to connect.
+    /// </summary>
+    public const string PipeReadyPrefix = "DBGPIPE:";
+
+    // vscode.DebugAdapterNamedPipeServer only supports a single full-duplex pipe, so that's
+    // the transport the real client (the VS Code extension) speaks. The simplex two-pipe mode
+    // is kept for the UIXC CLI test client (IrisDebugAdapterClient), which has no such
+    // restriction.
+    private static readonly bool _useDuplex = true;
 
     public static void CreateFromString(string connectionString, out Stream input, out Stream output)
     {
+        if (connectionString.Equals(AutoPipeSentinel, StringComparison.InvariantCultureIgnoreCase))
+        {
+            connectionString = $@"\\.\pipe\{NamedPipeUtils.GenerateValidNamedPipeName()}";
+        }
+
         // TODO: Support other transports
         if (NamedPipeUtils.TryGetPipeName(connectionString, out var pipeName))
         {
-            Console.WriteLine($"Using pipe name {pipeName}");
             if (_useDuplex)
             {
-                var pipe = NamedPipeUtils.CreateNamedPipe(pipeName, PipeDirection.InOut);
+                var pipeStream = NamedPipeUtils.CreateNamedPipe(pipeName, PipeDirection.InOut);
 
-                pipe.WaitForConnection();
+                // The pipe is already created (bound/listening) at this point, so it's safe for
+                // a reader of our stdout to connect as soon as it sees this line.
+                Console.WriteLine($"{PipeReadyPrefix}{NamedPipeUtils.GetNamedPipePath(pipeName)}");
+                Console.Out.Flush();
+                Console.WriteLine($"Waiting for duplex pipe connection, {pipeName}");
 
-                var loggingStream = new LoggingStream(pipe, LoggingStream_OnRead, LoggingStream_OnWrite);
-                
+                pipeStream.WaitForConnection();
+
+                Console.WriteLine("Pipe connected!");
+
+                var loggingStream = new LoggingStream(pipeStream, LoggingStream_OnRead, LoggingStream_OnWrite);
+
                 input = loggingStream;
                 output = loggingStream;
             }
@@ -34,6 +64,9 @@ public static class ConnectionStringHelper
                 var pipeFromClientName = pipeName + "_FromClient";
                 var pipeFromClient = NamedPipeUtils.CreateNamedPipe(pipeFromClientName, PipeDirection.In);
 
+                Console.WriteLine($"{PipeReadyPrefix}{NamedPipeUtils.GetNamedPipePath(pipeToClientName)}");
+                Console.WriteLine($"{PipeReadyPrefix}{NamedPipeUtils.GetNamedPipePath(pipeFromClientName)}");
+                Console.Out.Flush();
                 Console.WriteLine($"Waiting for simplex pipe connections, {pipeToClientName} & {pipeFromClientName}");
 
                 pipeToClient.WaitForConnection();
@@ -96,16 +129,29 @@ public static class ConnectionStringHelper
     {
         var pipeName = NamedPipeUtils.GetPipeName(connectionString);
 
-        var pipeToServer = new NamedPipeClientStream(".", pipeName + "_FromClient", PipeDirection.Out, PipeOptions.Asynchronous);
-        var pipeFromServer = new NamedPipeClientStream(".", pipeName + "_ToClient", PipeDirection.In, PipeOptions.Asynchronous);
+        if (_useDuplex)
+        {
+            var pipeStream = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+            pipeStream.Connect();
 
-        pipeToServer.Connect();
-        pipeFromServer.Connect();
+            var loggingStream = new LoggingStream(pipeStream, LoggingStream_OnRead, LoggingStream_OnWrite);
 
-        var loggingInputStream = new LoggingStream(pipeFromServer, LoggingStream_OnRead, LoggingStream_OnWrite);
-        var loggingOutputStream = new LoggingStream(pipeToServer, LoggingStream_OnRead, LoggingStream_OnWrite);
+            input = loggingStream;
+            output = loggingStream;
+        }
+        else
+        {
+            var pipeToServer = new NamedPipeClientStream(".", pipeName + "_FromClient", PipeDirection.Out, PipeOptions.Asynchronous);
+            var pipeFromServer = new NamedPipeClientStream(".", pipeName + "_ToClient", PipeDirection.In, PipeOptions.Asynchronous);
 
-        input = loggingInputStream;
-        output = loggingOutputStream;
+            pipeToServer.Connect();
+            pipeFromServer.Connect();
+
+            var loggingInputStream = new LoggingStream(pipeFromServer, LoggingStream_OnRead, LoggingStream_OnWrite);
+            var loggingOutputStream = new LoggingStream(pipeToServer, LoggingStream_OnRead, LoggingStream_OnWrite);
+
+            input = loggingInputStream;
+            output = loggingOutputStream;
+        }
     }
 }

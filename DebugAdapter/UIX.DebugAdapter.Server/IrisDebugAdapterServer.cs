@@ -14,6 +14,7 @@ namespace Microsoft.Iris.DebugAdapter.Server;
 public class IrisDebugAdapterServer : IDebuggerServer, IRemoteDebuggerState, IDisposable
 {
     private readonly TaskCompletionSource<bool> _serverStopped;
+    private readonly ManualResetEventSlim _continueSignal = new(initialState: false);
     private Stream _inputStream, _outputStream;
     private InterpreterCommand _debuggerCommand;
 
@@ -35,6 +36,9 @@ public class IrisDebugAdapterServer : IDebuggerServer, IRemoteDebuggerState, IDi
         set
         {
             _debuggerCommand = value;
+
+            if (value is not InterpreterCommand.Break)
+                _continueSignal.Set();
 
             if (Server is null)
                 return;
@@ -142,17 +146,18 @@ public class IrisDebugAdapterServer : IDebuggerServer, IRemoteDebuggerState, IDi
 
     public void WaitForContinue()
     {
-        System.Diagnostics.Debugger.Launch();
         if (DebuggerCommand is InterpreterCommand.Break)
         {
+            _continueSignal.Reset();
+
             Server?.SendStopped(new()
             {
                 Reason = new("unknown"),
                 ThreadId = 0,
             });
-        }
 
-        while (DebuggerCommand is InterpreterCommand.Break) ;
+            _continueSignal.Wait();
+        }
 
         Server?.SendContinued(new()
         {
