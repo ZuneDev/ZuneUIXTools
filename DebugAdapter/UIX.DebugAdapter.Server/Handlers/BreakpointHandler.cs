@@ -1,10 +1,9 @@
-﻿using Microsoft.Iris.Debug.Symbols;
-using OmniSharp.Extensions.DebugAdapter.Protocol.Requests;
+﻿using OmniSharp.Extensions.DebugAdapter.Protocol.Requests;
 using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
-
+using Microsoft.Iris.Debug.SourceMap;
 using DapBreakpoint = OmniSharp.Extensions.DebugAdapter.Protocol.Models.Breakpoint;
 using IrisBreakpoint = Microsoft.Iris.Debug.Data.Breakpoint;
 
@@ -43,12 +42,12 @@ internal class BreakpointHandler(DebugSymbolResolver symbolResolver)
         return Task.FromResult(response);
     }
 
-    public Task<SetBreakpointsResponse> Handle(SetBreakpointsArguments request, CancellationToken cancellationToken)
+    public async Task<SetBreakpointsResponse> Handle(SetBreakpointsArguments request, CancellationToken cancellationToken)
     {
         // Debug symbols are required for setting source (line:column) breakpoints
-        var fsym = symbolResolver?.GetForFile(request.Source.Name);
-        if (fsym is null)
-            return Task.FromResult(new SetBreakpointsResponse());
+        var sourceMap = await symbolResolver.GetForFile(request.Source.Name, cancellationToken);
+        if (sourceMap is null)
+            return new SetBreakpointsResponse();
 
         List<DapBreakpoint> dapBreakpoints = [];
 
@@ -56,30 +55,42 @@ internal class BreakpointHandler(DebugSymbolResolver symbolResolver)
 
         foreach (var requestedBreakpoint in request.Breakpoints ?? [])
         {
-            SourceMap.Entry location;
+            // If no column is specified, get the first location that contains this line
+            PositionRecord requestedSourcePosition = new(
+                (uint)requestedBreakpoint.Line,
+                requestedBreakpoint.Column is not null
+                    ? (uint)requestedBreakpoint.Column.Value
+                    : uint.MaxValue);
 
-            if (requestedBreakpoint.Column is not null)
+            var mappingRecord = sourceMap.Mappings.GetNearestMappingToGenerated(requestedSourcePosition);
+            var generatedPosition = mappingRecord.GeneratedPosition;
+
+            IrisBreakpoint irisBreakpoint = new(sourceMap.File, generatedPosition.Column);
+            Application.DebugSettings.Breakpoints.Add(irisBreakpoint);
+
+            DapBreakpoint dapBreakpoint;
+
+            if (mappingRecord.OriginalPosition is OriginalSpanRecord sourceSpan)
             {
-                SourcePosition position = new(requestedBreakpoint.Line, requestedBreakpoint.Column.Value);
-                location = fsym.SourceMap.GetLocationFromPosition(position);
+                dapBreakpoint = new()
+                {
+                    Line = (int)sourceSpan.StartLine,
+                    Column = (int)sourceSpan.StartColumn,
+                    EndLine = (int)sourceSpan.EndLine,
+                    EndColumn = (int)sourceSpan.EndColumn,
+                    Verified = true,
+                };
             }
             else
             {
-                // Get first location that contains this line
-                location = fsym.SourceMap.GetLocationFromLine(requestedBreakpoint.Line);
+                dapBreakpoint = new()
+                {
+                    Line = (int)mappingRecord.OriginalPosition.Line,
+                    Column = (int)mappingRecord.OriginalPosition.Column,
+                    Verified = true,
+                };
             }
-
-            IrisBreakpoint irisBreakpoint = new(fsym.CompiledFileName, location.Offset);
-            Application.DebugSettings.Breakpoints.Add(irisBreakpoint);
-
-            DapBreakpoint dapBreakpoint = new()
-            {
-                Line = location.Span.Start.Line,
-                Column = location.Span.Start.Column,
-                EndLine = location.Span.End.Line,
-                EndColumn = location.Span.End.Column,
-                Verified = true,
-            };
+            
             dapBreakpoints.Add(dapBreakpoint);
         }
 
@@ -87,7 +98,7 @@ internal class BreakpointHandler(DebugSymbolResolver symbolResolver)
         {
             Breakpoints = dapBreakpoints
         };
-        return Task.FromResult(response);
+        return response;
     }
 
     public Task<SetExceptionBreakpointsResponse> Handle(SetExceptionBreakpointsArguments request, CancellationToken cancellationToken)

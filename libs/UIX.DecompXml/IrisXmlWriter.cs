@@ -1,9 +1,9 @@
-﻿using Microsoft.CodeAnalysis.Text;
-using Microsoft.Iris.Debug.Symbols;
-using System;
+﻿using System;
+using System.Linq;
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
+using Microsoft.Iris.Debug.SourceMap;
 
 namespace Microsoft.Iris.DecompXml;
 
@@ -12,9 +12,9 @@ internal class IrisXmlWriter : IDisposable
     private readonly IrisTextWriter _textWriter;
     private readonly XmlWriter _xmlWriter;
     private readonly XDocument _xDoc;
-    private readonly FileDebugSymbols _symbols;
+    private readonly SourceMapRecord _symbols;
 
-    public IrisXmlWriter(XDocument xDoc, FileDebugSymbols symbols)
+    public IrisXmlWriter(XDocument xDoc, SourceMapRecord symbols)
     {
         _xDoc = xDoc;
         _symbols = symbols;
@@ -40,8 +40,7 @@ internal class IrisXmlWriter : IDisposable
     {
         if (_symbols is null)
         {
-            // If we're not generating symbols, there's no reason to
-            // use our custom implementation.
+            // If we're not generating symbols, there's no reason to use our custom implementation.
             _xDoc.WriteTo(_xmlWriter);
             _xmlWriter.Flush();
             return;
@@ -59,7 +58,7 @@ internal class IrisXmlWriter : IDisposable
     private void WriteXObject(XObject obj)
     {
         _xmlWriter.Flush();
-        var startPos = _textWriter.Position;
+        var documentStartPos = _textWriter.Position;
 
         if (obj is XElement element)
         {
@@ -73,23 +72,16 @@ internal class IrisXmlWriter : IDisposable
 
             _xmlWriter.WriteEndElement();
         }
-        else if (obj is XIrisScriptContent script)
+        else if (obj is XIrisScriptContent scriptElement)
         {
-            foreach (var node in script.Syntax.GetAnnotatedNodes(UIBOffsetAnnotation.Kind))
+            var scriptContentStartPosition = _textWriter.Position with
             {
-                var expressionOffset = node.GetOffset();
-                if (expressionOffset is null)
-                    continue;
-
-                var location = node.GetLocation().GetLineSpan().Span;
-
-                SourceSpan span = new(
-                    RoslynToIrisPosition(location.Start, startPos.Line),
-                    RoslynToIrisPosition(location.End, startPos.Line));
-                _symbols.SourceMap[expressionOffset.Value] = span;
-            }
-
-            _xmlWriter.WriteCData(script.Value);
+                // Account for the fact we haven't written the opening CDATA tag and newline yet
+                Line = _textWriter.Position.Line + 1,
+                Column = 0
+            };
+            UpdateSymbolMappings(scriptElement, scriptContentStartPosition);
+            _xmlWriter.WriteCData(scriptElement.Value);
         }
         else if (obj is XCData cdata)
         {
@@ -97,22 +89,60 @@ internal class IrisXmlWriter : IDisposable
         }
         else if (obj is XAttribute attribute)
         {
-            _xmlWriter.WriteAttributeString(attribute.Name.LocalName, attribute.Name.NamespaceName, attribute.Value);
+            _xmlWriter.WriteStartAttribute(null, attribute.Name.LocalName, attribute.Name.NamespaceName);
+
+            if (attribute is IHasSyntax attributeWithSyntax)
+            {
+                _xmlWriter.Flush();
+                var attributeValueStartPosition = _textWriter.Position with
+                {
+                    // Account for the fact we haven't written the opening double quote yet
+                    Column = _textWriter.Position.Column + 1
+                };
+                UpdateSymbolMappings(attributeWithSyntax, attributeValueStartPosition);
+            }
+            
+            _xmlWriter.WriteString(attribute.Value);
+            _xmlWriter.WriteEndAttribute();
         }
 
         var offset = obj.GetOffset();
-        if (offset is not null)
-        {
-            _xmlWriter.Flush();
-            var endPos = _textWriter.Position;
+        if (offset is null)
+            return;
+        
+        _xmlWriter.Flush();
+        var documentEndPos = _textWriter.Position;
 
-            var span = new SourceSpan(startPos, endPos);
-            _symbols.SourceMap[offset.Value] = span;
+        _symbols.Mappings.AddSpan(
+            0, offset.Value,
+            documentStartPos, documentEndPos, SourceRecord);
+    }
+
+    private void UpdateSymbolMappings(IHasSyntax nodeWithSyntax, PositionRecord currentXmlPosition)
+    {
+        foreach (var node in nodeWithSyntax.Syntax.GetAnnotatedNodes(UIBOffsetAnnotation.Kind))
+        {
+            var scriptOffset = node.GetOffset();
+            if (scriptOffset is null)
+                continue;
+
+            var roslynSpan = node.GetLocation().GetLineSpan().Span;
+            var sourceStartLine = roslynSpan.Start.Line + currentXmlPosition.Line;
+            var sourceEndLine = roslynSpan.End.Line + currentXmlPosition.Line;
+            
+            var sourceStartColumn = roslynSpan.Start.Character
+                + currentXmlPosition.Column + nodeWithSyntax.StartColumnAdjustment;
+
+            var sourceEndColumn = (long)roslynSpan.End.Character + nodeWithSyntax.LengthAdjustment;
+            if (sourceStartLine == sourceEndLine)
+                sourceEndColumn += currentXmlPosition.Column;
+                
+            _symbols.Mappings.AddSpan(0, scriptOffset.Value,
+                (uint)sourceStartLine, (uint)sourceStartColumn,
+                (uint)sourceEndLine, (uint)sourceEndColumn,
+                SourceRecord);
         }
     }
 
-    private static SourcePosition RoslynToIrisPosition(LinePosition linePosition, int currentLine)
-    {
-        return new(linePosition.Line + currentLine + 1, linePosition.Character + 1);
-    }
+    private SourceRecord SourceRecord => _symbols.Sources.FirstOrDefault();
 }

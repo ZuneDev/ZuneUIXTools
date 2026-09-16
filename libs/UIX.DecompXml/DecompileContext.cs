@@ -2,13 +2,13 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.Iris.Asm;
 using Microsoft.Iris.Asm.Models;
-using Microsoft.Iris.Debug.Symbols;
 using Microsoft.Iris.Markup;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Xml.Linq;
+using Microsoft.Iris.Debug.SourceMap;
 
 namespace Microsoft.Iris.DecompXml;
 
@@ -59,10 +59,14 @@ internal class DecompileContext
 
         _scriptMap = [];
 
-        DebugSymbols = new()
-        {
-            CompiledFileName = _loadResult.ErrorContextUri,
-        };
+        DebugSymbols = new(_loadResult.ErrorContextUri,
+            [
+                new SourceRecord
+                {
+                    Url = loadResult.Uri
+                }
+            ],
+            []);
 
         _instructions = ObjectSection.Decode(_loadResult.ObjectSection)
             .OfType<Instruction>()
@@ -77,7 +81,7 @@ internal class DecompileContext
 
     public MarkupImportTables ImportTables => _loadResult.ImportTables;
 
-    public FileDebugSymbols DebugSymbols { get; }
+    public SourceMapRecord DebugSymbols { get; }
 
     [MemberNotNullWhen(true, nameof(_dataTableLoadResult))]
     private bool UseSharedDataTable => _dataTableLoadResult is not null;
@@ -238,12 +242,10 @@ internal class DecompileContext
                     _namespaces.Add(namespacePrefix, uri);
                 }
 
-                if (!_uriAliasMap.ContainsKey(uri))
-                    _uriAliasMap.Add(uri, namespacePrefix);
+                _uriAliasMap.TryAdd(uri, namespacePrefix);
 
                 // Ensure that the original, un-normalized URI is saved too
-                if (!_uriAliasMap.ContainsKey(ownerUri))
-                    _uriAliasMap.Add(ownerUri, namespacePrefix);
+                _uriAliasMap.TryAdd(ownerUri, namespacePrefix);
             }
         }
     }

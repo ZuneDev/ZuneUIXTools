@@ -9,13 +9,13 @@ internal static class UIBOffsetAnnotation
 {
     public const string Kind = "Iris_UIB_Offset";
 
-    public static TNode WithOffset<TNode>(this TNode node, uint offset)
+    public static TNode WithOffset<TNode>(this TNode node, uint? offset)
         where TNode : SyntaxNode
     {
-        if (node.HasAnnotations(Kind))
+        if (offset is null || node.HasAnnotations(Kind))
             return node;
 
-        return node.WithAdditionalAnnotations(new SyntaxAnnotation(Kind, offset.ToString("R")));
+        return node.WithAdditionalAnnotations(new SyntaxAnnotation(Kind, offset.Value.ToString("R")));
     }
 
     public static TNode WithOffset<TNode>(this TNode node, Instruction instruction)
@@ -32,7 +32,12 @@ internal static class UIBOffsetAnnotation
             : uint.Parse(annotation.Data);
     }
 
-    public static void SetOffset(this XObject xObj, uint offset) => xObj.AddAnnotation(new UIBOffsetXmlAnnotation(offset));
+    public static void SetOffset(this XObject xObj, uint? offset)
+    {
+        if (offset is null)
+            return;
+        xObj.AddAnnotation(new UIBOffsetXmlAnnotation(offset.Value));
+    }
 
     public static void SetOffset(this XObject xObj, Instruction instruction) => xObj.SetOffset(instruction.Offset);
 

@@ -1,6 +1,7 @@
 ﻿using OmniSharp.Extensions.DebugAdapter.Protocol.Requests;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -15,25 +16,27 @@ internal class SourceHandler(DebugSymbolResolver symbolResolver) : ISourceHandle
         Debugger.Launch();
         Debugger.Break();
 
-        var fsym = symbolResolver.GetForFile(request.Source?.Name);
-        if (fsym is null)
+        var sourceMap = await symbolResolver.GetForFile(request.Source?.Name, cancellationToken);
+        if (sourceMap is null)
             return new SourceResponse();
 
-        if (fsym.SourceFileName is null || !File.Exists(fsym.SourceFileName))
-            return new();
+        var source = sourceMap.Sources.FirstOrDefault();
 
-        string text =
-#if NETCOREAPP2_0_OR_GREATER || NETSTANDARD2_1_OR_GREATER
-            await File.ReadAllTextAsync(fsym.SourceFileName, cancellationToken);
-#else
-            File.ReadAllText(fsym.SourceFileName);
-#endif
+        if (source?.Content is { } content)
+            return new()
+            {
+                Content = content,
+                MimeType = MIME_IRIS_UIX_XML
+            };
 
-        return new()
-        {
-            Content = text,
-            MimeType = MIME_IRIS_UIX_XML
-        };
+        if (source?.Url is { } url && File.Exists(url))
+            return new()
+            {
+                Content = await File.ReadAllTextAsync(url, cancellationToken),
+                MimeType = MIME_IRIS_UIX_XML
+            };
+
+        return new();
     }
 
     public async Task<LoadedSourcesResponse> Handle(LoadedSourcesArguments request, CancellationToken cancellationToken)

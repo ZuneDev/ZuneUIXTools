@@ -150,7 +150,8 @@ partial class Decompiler
 
                     case OpCode.LookupSymbol:
                         var symbolIndex = (ushort)instruction.Operands.ElementAt(0).Value;
-                        stack.Push(export.SymbolReferenceTable[symbolIndex]);
+                        var foundSymbolReference = export.SymbolReferenceTable[symbolIndex];
+                        stack.Push(IrisExpression.ToSyntax(foundSymbolReference, offset));
                         break;
 
                     case OpCode.WriteSymbol:
@@ -161,7 +162,7 @@ partial class Decompiler
                             ? stack.Peek() : stack.Pop();
 
                         var symbolRef = export.SymbolReferenceTable[writeSymbolIndex];
-                        var symbolIdentifierExpr = IrisExpression.ToSyntax(symbolRef);
+                        var symbolIdentifierExpr = IrisExpression.ToSyntax(symbolRef, null);
                         var newSymbolValueExpr = SimplifyExpression(IrisExpression.ToSyntax(newSymbolValue, offset, _context), true);
 
                         StatementSyntax symbolWriteExpr;
@@ -170,7 +171,7 @@ partial class Decompiler
                         {
                             // Scoped locals need to be declared the first time they're assigned
                             TypeSchema typeSchema = null;
-                            if (newSymbolValue is SymbolReference { Origin: SymbolOrigin.ScopedLocal } newSymbolValueRef)
+                            if (newSymbolValue.Unwrap() is SymbolReference { Origin: SymbolOrigin.ScopedLocal } newSymbolValueRef)
                             {
                                 scopedLocals.TryGetValue(newSymbolValueRef.Symbol, out typeSchema);
                             }
@@ -179,7 +180,7 @@ partial class Decompiler
                             typeSchema = newSymbolIrisObj.Type ?? UIXTypes.MapIDToType(UIXTypeID.Object);
 
                             symbolWriteExpr = LocalDeclarationStatement(VariableDeclaration(
-                                IrisExpression.ToSyntax(typeSchema, _context),
+                                IrisExpression.ToSyntax(typeSchema, null, _context),
                                 SingletonSeparatedList(
                                     VariableDeclarator(symbolRef.Symbol)
                                         .WithInitializer(EqualsValueClause(newSymbolValueExpr))
@@ -208,14 +209,12 @@ partial class Decompiler
                             ? propToSet.Owner
                             : stack.Pop();
 
-                        var newPropValue = IrisExpression.ToSyntax(stack.Peek(), offset, _context);
-
                         var propertySetExpression = AssignmentExpression(SyntaxKind.SimpleAssignmentExpression,
                             MemberAccessExpression(SyntaxKind.SimpleMemberAccessExpression,
-                                IrisExpression.ToSyntax(propSetTarget, offset, _context),
+                                IrisExpression.ToSyntax(propSetTarget, null, _context),
                                 IdentifierName(propToSet.Name)
                             ),
-                            newPropValue
+                            IrisExpression.ToSyntax(stack.Peek(), null, _context)
                         );
 
                         cfa.AppendToBlock(ExpressionStatement(propertySetExpression).WithOffset(offset));
@@ -250,7 +249,7 @@ partial class Decompiler
                         
                         var loopVariableSymbol = export.SymbolReferenceTable[(ushort)wsymInstruction.Operands.First().Value].Symbol;
 
-                        forEachBlockInfo2.Type = IrisExpression.ToSyntax(loopVariableType, _context);
+                        forEachBlockInfo2.Type = IrisExpression.ToSyntax(loopVariableType, null, _context);
                         forEachBlockInfo2.Identifier = loopVariableSymbol;
 
                         scopedLocals[loopVariableSymbol] = loopVariableType;
@@ -264,8 +263,8 @@ partial class Decompiler
                         var typeToCastTo = _context.GetImportedType(instruction.Operands.First());
 
                         var castExpr = CastExpression(
-                            IrisExpression.ToSyntax(typeToCastTo, _context),
-                            IrisExpression.ToSyntax(objToCast, offset, _context)
+                            IrisExpression.ToSyntax(typeToCastTo, null, _context),
+                            IrisExpression.ToSyntax(objToCast, null, _context)
                         );
 
                         stack.Push(Parenthesize(castExpr).WithOffset(offset));
@@ -446,7 +445,7 @@ partial class Decompiler
         var methodBody = DecompileMethod(offset, exportedType);
 
         var parameters = method.ParameterTypes
-            .Zip(method.ParameterNames, (t, n) => Parameter(Identifier(n)).WithType(IrisExpression.ToSyntax(t, _context)));
+            .Zip(method.ParameterNames, (t, n) => Parameter(Identifier(n)).WithType(IrisExpression.ToSyntax(t, null, _context)));
 
         var modifiers = new SyntaxTokenList();
         
@@ -457,7 +456,7 @@ partial class Decompiler
             modifiers.Add(Token(SyntaxKind.OverrideKeyword));
 
         return MethodDeclaration(
-                IrisExpression.ToSyntax(method.ReturnType, _context),
+                IrisExpression.ToSyntax(method.ReturnType, null, _context),
                 method.Name
             )
             .WithParameterList(ParameterList([..parameters]))
@@ -664,8 +663,6 @@ partial class Decompiler
         return SyntaxTree(root);
     }
 
-    public static string FormatInlineExpression(ExpressionSyntax expr, CancellationToken token = default) => '{' + FormatSyntaxNode(expr, token) + '}';
-
     public static string FormatScript(SyntaxTree tree, CancellationToken token = default) => FormatSyntaxNode(tree.GetRoot(token), token);
 
     public static string FormatSyntaxNode(SyntaxNode root, CancellationToken cancellationToken = default)
@@ -702,17 +699,17 @@ partial class Decompiler
 
                     for (ctorParameterCount--; ctorParameterCount >= 0; ctorParameterCount--)
                     {
-                        var parameter = IrisExpression.ToSyntax(stack.Pop(), offset, _context);
+                        var parameter = IrisExpression.ToSyntax(stack.Pop(), null, _context);
                         ctorParameters.Add(Argument(parameter));
                     }
                     ctorParameters.Reverse();
                 }
 
                 stack.Push(ObjectCreationExpression(
-                    IrisExpression.ToSyntax(typeToCtor, _context),
+                    IrisExpression.ToSyntax(typeToCtor, null, _context),
                     ArgumentList([..ctorParameters]),
                     null
-                ));
+                ).WithOffset(offset));
                 break;
 
             case OpCode.MethodInvoke:
@@ -738,7 +735,7 @@ partial class Decompiler
                     _ => stack.Pop(),
                 };
 
-                var methodTargetExpression = IrisExpression.ToSyntax(targetObj, offset, _context);
+                var methodTargetExpression = IrisExpression.ToSyntax(targetObj, null, _context);
 
                 ExpressionSyntax methodResult;
                 if ((methodSchema.Owner == _listType || methodSchema.Owner == _dictionaryType)
@@ -768,11 +765,11 @@ partial class Decompiler
 
                 if (methodSchema.ReturnType != VoidSchema.Type)
                 {
-                    stack.Push(methodResult);
+                    stack.Push(methodResult.WithOffset(offset));
                 }
                 else
                 {
-                    cfa?.AppendToBlock(ExpressionStatement(methodResult));
+                    cfa?.AppendToBlock(ExpressionStatement(methodResult).WithOffset(offset));
                 }
 
                 if (opCode is OpCode.MethodInvokePushLastParam or OpCode.MethodInvokeStaticPushLastParam)
@@ -794,9 +791,9 @@ partial class Decompiler
                 };
 
                 var propertyGetExpression = MemberAccessExpression(SyntaxKind.SimpleMemberAccessExpression,
-                    IrisExpression.ToSyntax(propGetTarget, offset, _context),
+                    IrisExpression.ToSyntax(propGetTarget, null, _context),
                     IdentifierName(propToGet.Name)
-                );
+                ).WithOffset(offset);
 
                 stack.Push(propertyGetExpression);
                 break;
@@ -810,9 +807,9 @@ partial class Decompiler
                 var objToCheck = stack.Pop();
 
                 stack.Push(IsPatternExpression(
-                    IrisExpression.ToSyntax(objToCheck, offset, _context),
-                    TypePattern(IrisExpression.ToSyntax(typeToCheckFor, _context))
-                ));
+                    IrisExpression.ToSyntax(objToCheck, null, _context),
+                    TypePattern(IrisExpression.ToSyntax(typeToCheckFor, null, _context))
+                ).WithOffset(offset));
                 break;
             
             case OpCode.As:
@@ -821,21 +818,21 @@ partial class Decompiler
                 
                 stack.Push(BinaryExpression(
                     SyntaxKind.AsExpression,
-                    IrisExpression.ToSyntax(objToCheck, offset, _context),
-                    IrisExpression.ToSyntax(typeToCheckFor, _context)
-                ));
+                    IrisExpression.ToSyntax(objToCheck, null, _context),
+                    IrisExpression.ToSyntax(typeToCheckFor, null, _context)
+                ).WithOffset(offset));
                 break;
 
             case OpCode.TypeOf:
                 var typeOfSchema = _context.GetImportedType(instruction.Operands.First());
-                var typeOfExpr = TypeOfExpression(IrisExpression.ToSyntax(typeOfSchema, _context));
+                var typeOfExpr = TypeOfExpression(IrisExpression.ToSyntax(typeOfSchema, offset, _context));
                 stack.Push(typeOfExpr);
                 break;
 
             case OpCode.ConvertType:
                 var destinationTypeSchema = _context.GetImportedType(instruction.Operands.First());
                 var typeCastExpr = CastExpression(
-                    IrisExpression.ToSyntax(destinationTypeSchema, _context),
+                    IrisExpression.ToSyntax(destinationTypeSchema, null, _context),
                     Parenthesize(IrisExpression.ToSyntax(stack.Pop(), offset, _context))
                 );
                 stack.Push(Parenthesize(typeCastExpr));
@@ -871,8 +868,8 @@ partial class Decompiler
         }
         else
         {
-            var right = IrisExpression.ToSyntax(stack.Pop(), offset, _context);
-            var left = IrisExpression.ToSyntax(stack.Pop(), offset, _context);
+            var right = IrisExpression.ToSyntax(stack.Pop(), null, _context);
+            var left = IrisExpression.ToSyntax(stack.Pop(), null, _context);
 
             operationExpr = BinaryExpression(opSyntax,
                 ParenthesizedExpression(left),
@@ -880,7 +877,7 @@ partial class Decompiler
             );
         }
 
-        operationExpr = SimplifyExpression(operationExpr);
+        operationExpr = SimplifyExpression(operationExpr).WithOffset(offset);
         stack.Push(operationExpr);
         return operationExpr;
     }

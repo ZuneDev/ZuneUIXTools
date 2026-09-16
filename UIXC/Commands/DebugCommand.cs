@@ -1,11 +1,11 @@
 ﻿using Microsoft.Iris.Debug;
-using Microsoft.Iris.Debug.Symbols;
 using Microsoft.Iris.Debug.SystemNet;
 using Microsoft.Iris.DebugAdapter.Client;
 using Spectre.Console;
 using Spectre.Console.Cli;
 using System.ComponentModel;
-using System.Globalization;
+using Microsoft.Iris.Debug.SourceMap;
+using Microsoft.Iris.DebugAdapter;
 
 namespace UIXC.Commands;
 
@@ -44,17 +44,23 @@ public class DebugCommand : AsyncCommand<DebugCommand.Settings>
         if (settings.SymbolDir is not null)
         {
             Directory.CreateDirectory(settings.SymbolDir);
-            symbolResolver = new(settings.SymbolDir, settings.SourceDir);
+            symbolResolver = new DebugSymbolResolver(settings.SymbolDir, settings.SourceDir);
         }
 
         AnsiConsole.MarkupLineInterpolated($"Connecting to '{settings.ConnectionString}'...");
 
-        ((IRemoteDebuggerState)c).Connected += (s, e) =>
+        if (c is IRemoteDebuggerState remoteDebuggerState)
         {
-            AnsiConsole.MarkupLine("[green]Connected[/]");
-            Thread consoleThread = new(() => DebugConsole(c, symbolResolver));
-            consoleThread.Start();
-        };
+            remoteDebuggerState.Connected += (s, e) =>
+            {
+                AnsiConsole.MarkupLine("[green]Connected[/]");
+                _ = RunDebugConsoleAsync(c, symbolResolver);
+            };
+        }
+        else
+        {
+            _ = RunDebugConsoleAsync(c, symbolResolver);
+        }
 
         c.Start();
 
@@ -63,7 +69,7 @@ public class DebugCommand : AsyncCommand<DebugCommand.Settings>
         return 0;
     }
 
-    private int DebugConsole(IDebuggerClient client, DebugSymbolResolver? symbolResolver)
+    private async Task<int> RunDebugConsoleAsync(IDebuggerClient client, DebugSymbolResolver? symbolResolver)
     {
         client.InterpreterStateChanged += (cmd) =>
         {
@@ -90,39 +96,41 @@ public class DebugCommand : AsyncCommand<DebugCommand.Settings>
                     }
                     else
                     {
-                        var line = int.Parse(inputParts[2]);
-                        var column = int.Parse(inputParts[3]);
+                        var line = uint.Parse(inputParts[2]);
+                        var column = uint.Parse(inputParts[3]);
 
-                        var fsym = symbolResolver?.GetForFile(fileName);
-                        if (fsym is null)
+                        SourceMapRecord? sourceMap = null;
+
+                        if (symbolResolver is not null)
+                            sourceMap = await symbolResolver.GetForFile(fileName);
+                        
+                        if (sourceMap is null)
                         {
                             AnsiConsole.MarkupLineInterpolated($"[yellow]No symbols loaded for '{fileName}'.[/]");
 
-                            client.UpdateBreakpoint(new(path, line, column));
+                            client.UpdateBreakpoint(new(path, (int)line, (int)column));
                             AnsiConsole.MarkupLineInterpolated($"[green]Breakpoint set in '{path}' at line {line}, column {column}.[/]");
                             break;
                         }
-                        else
+
+                        var mappingRecord = sourceMap.Mappings.GetNearestMappingToGenerated(new PositionRecord(line, column));
+                        if (mappingRecord is null)
                         {
-                            if (fsym.OriginalFileName is not null)
-                                path = fsym.OriginalFileName;
-
-                            var position = new SourcePosition(line, column);
-                            var location = fsym!.SourceMap.GetLocationFromPosition(position);
-                            if (location is null)
-                            {
-                                AnsiConsole.MarkupLineInterpolated($"[red]Line {line}, column {column} has known offset in '{fileName}'.[/]");
-                                break;
-                            }
-
-                            breakOffset = location.Offset;
-
-                            if (fsym.HasSourceCode())
-                            {
-                                var sourceCode = fsym.GetSourceSubstring(location.Span);
-                                AnsiConsole.Write(new Panel(sourceCode.EscapeMarkup()));
-                            }
+                            AnsiConsole.MarkupLineInterpolated($"[red]Line {line}, column {column} has no known offset in '{fileName}'.[/]");
+                            break;
                         }
+
+                        breakOffset = mappingRecord.GeneratedPosition.Column;
+
+                        if (mappingRecord.OriginalPosition.Source is { } sourceRecord)
+                            path = sourceRecord.Url;
+
+                        // TODO: How to get original text from span?
+                        // if (fsym.HasSourceCode())
+                        // {
+                        //     var sourceCode = fsym.GetSourceSubstring(location.Span);
+                        //     AnsiConsole.Write(new Panel(sourceCode.EscapeMarkup()));
+                        // }
                     }
 
                     client.UpdateBreakpoint(new(path, breakOffset));

@@ -1,18 +1,18 @@
-﻿using Microsoft.Iris.Asm;
+﻿using System.ComponentModel;
+using Microsoft.Iris.Asm;
 using Microsoft.Iris.Data;
 using Microsoft.Iris.Debug;
-using Microsoft.Iris.Debug.Symbols;
+using Microsoft.Iris.Debug.SourceMap.Serialization;
 using Microsoft.Iris.DecompXml;
 using Microsoft.Iris.Markup;
 using Spectre.Console;
 using Spectre.Console.Cli;
-using System.ComponentModel;
 
 namespace UIXC.Commands;
 
 public class DecompileCommand : CompilerCommandBase<DecompileCommand.Settings>
 {
-    public override int Execute(CommandContext context, Settings settings)
+    public override async Task<int> ExecuteAsync(CommandContext context, Settings settings)
     {
         if (settings.Inputs is null || settings.Inputs.Length <= 0)
         {
@@ -80,32 +80,34 @@ public class DecompileCommand : CompilerCommandBase<DecompileCommand.Settings>
             }
         }
 
-        Func<LoadResult, string> decompilerMethod; 
+        Func<LoadResult, Task<string>> decompilerMethod; 
 
         if (settings.Language == SourceLanguage.Asm)
         {
             decompilerMethod = loadResult =>
             {
                 var disassembler = Disassembler.Load(loadResult);
-                return disassembler.Write();
+                return Task.FromResult(disassembler.Write());
             };
         }
         else if (settings.Language == SourceLanguage.Xml)
         {
             var saveDebugSymbols = settings.SymbolDir is not null;
 
-            decompilerMethod = loadResult =>
+            decompilerMethod = async loadResult =>
             {
                 var decompiler = Decompiler.Load(loadResult);
                 var source = decompiler.DecompileToSource(saveDebugSymbols);
 
                 if (settings.SymbolDir is not null && decompiler.DebugSymbols is not null)
                 {
-                    var fsymJson = DebugSymbolsJsonParser.Serialize(decompiler.DebugSymbols);
-                    var sourceName = Path.GetFileName(decompiler.DebugSymbols.CompiledFileName);
-                    var fsymPath = Path.Combine(settings.SymbolDir, $"{sourceName}.fsym.json");
-
-                    File.WriteAllText(fsymPath, fsymJson);
+                    var sourceName = Path.GetFileName(decompiler.DebugSymbols.File);
+                    AnsiConsole.WriteLine($"Writing source map for {sourceName}...");
+                    
+                    Directory.CreateDirectory(settings.SymbolDir);
+                    var mapPath = Path.Combine(settings.SymbolDir, $"{sourceName}.sourcemap");
+                    await using var mapStream = File.Create(mapPath);
+                    await JsonSourceMapSerializer.SerializeAsync(mapStream, decompiler.DebugSymbols, "");
                 }
 
                 return source;
@@ -125,10 +127,10 @@ public class DecompileCommand : CompilerCommandBase<DecompileCommand.Settings>
                 if (uibLoadResult.Status != LoadResultStatus.Success)
                     throw new Exception($"Failed to load UIB source from {uibLoadResult.ErrorContextUri}");
 
-                var decompiledSource = decompilerMethod(uibLoadResult);
+                var decompiledSource = await decompilerMethod(uibLoadResult);
 
                 var output = GetOutputPath(settings, input);
-                File.WriteAllText(output, decompiledSource);
+                await File.WriteAllTextAsync(output, decompiledSource);
 
                 AnsiConsole.MarkupLineInterpolated($"[green]Decompiled to '{output}'[/]");
                 success = true;
@@ -162,7 +164,7 @@ public class DecompileCommand : CompilerCommandBase<DecompileCommand.Settings>
     private static string GetOutputPath(Settings settings, string inputFilePath)
     {
         var fileName = Path.GetFileNameWithoutExtension(inputFilePath);//.Replace('!', '/');
-        var newFileName = $"{fileName}_decomp{settings.Language.GetExtension()}";
+        var newFileName = $"{fileName}{settings.Language.GetExtension()}";
         var outputFile = Path.Combine(settings.OutputDir, newFileName);
 
         var outputDir = Path.GetDirectoryName(outputFile)!;

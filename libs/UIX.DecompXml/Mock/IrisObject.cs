@@ -188,3 +188,8 @@ internal record IrisObject(object Object, TypeSchema Type)
         return null;
     }
 }
+
+internal static class IrisObjectExtensions
+{
+    public static object Unwrap(this object obj) => obj is IrisObject irisObject ? irisObject.Object : obj;
+}

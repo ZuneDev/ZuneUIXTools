@@ -6,9 +6,10 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <ProjectReference Include="..\UIX.Asm\UIX.Asm.csproj" />
+        <ProjectReference Include="..\UIX.Asm\UIX.Asm.csproj"/>
+        <ProjectReference Include="..\UIX.SourceMap\UIX.SourceMap.csproj"/>
 
-        <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.14.0" />
+        <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.14.0"/>
 
         <PackageReference Include="PolySharp" Version="1.14.1">
             <PrivateAssets>all</PrivateAssets>

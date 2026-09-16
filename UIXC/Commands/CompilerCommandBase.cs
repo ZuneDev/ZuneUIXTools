@@ -8,7 +8,7 @@ using System.Runtime.Loader;
 
 namespace UIXC.Commands;
 
-public abstract class CompilerCommandBase<TSettings> : Command<TSettings> where TSettings : CompilerSettings
+public abstract class CompilerCommandBase<TSettings> : AsyncCommand<TSettings> where TSettings : CompilerSettings
 {
     private string[]? _searchPaths;
 

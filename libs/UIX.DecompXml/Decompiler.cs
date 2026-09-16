@@ -1,6 +1,5 @@
 ﻿using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.Iris.Asm;
-using Microsoft.Iris.Debug.Symbols;
 using Microsoft.Iris.DecompXml.Mock;
 using Microsoft.Iris.Markup;
 using System;
@@ -8,6 +7,9 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Xml.Linq;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.Iris.Debug.SourceMap;
 
 namespace Microsoft.Iris.DecompXml;
 
@@ -72,7 +74,7 @@ public partial class Decompiler
                 foreach (var property in export.Properties.Where(p => p.RequiredForCreation))
                 {
                     IrisObject value = new("$Required", property.PropertyType);
-                    PropertyDictionaryAddOnXElement(xProperties, value, property.Name);
+                    PropertyDictionaryAddOnXElement(xProperties, value, property.Name, null);
                 }
             }
 
@@ -166,11 +168,15 @@ public partial class Decompiler
         var xmlDoc = Decompile();
 
         using IrisXmlWriter writer = new(xmlDoc, generateDebugSymbols ? DebugSymbols : null);
+        var xmlString = writer.WriteToString();
 
-        return writer.WriteToString();
+        var sourceRecord = DebugSymbols.Sources.FirstOrDefault();
+        sourceRecord?.Content = xmlString;
+
+        return xmlString;
     }
 
-    public FileDebugSymbols DebugSymbols => _context.DebugSymbols;
+    public SourceMapRecord DebugSymbols => _context.DebugSymbols;
 
     private Stack<object> AnalyzeMethodForInit(uint startOffset, XElement elemToInit, MarkupTypeSchema initType, string methodName = "")
     {
@@ -245,10 +251,11 @@ public partial class Decompiler
                         var newPropValue = stack.Pop();
 
                         var target = stack.Pop();
-                        var xTarget = (XElement)ToXmlFriendlyObject(target);
+                        var xTarget = ToXmlElement(target, null);
 
-                        var xPropSetter = PropertyAssignOnXElement(xTarget, propertyToInit, IrisObject.Create(newPropValue, propertyToInit.PropertyType, _context, initType));
-                        xPropSetter.SetOffset(instruction);
+                        PropertyAssignOnXElement(xTarget, propertyToInit,
+                            IrisObject.Create(newPropValue, propertyToInit.PropertyType, _context, initType),
+                            instruction.Offset);
 
                         stack.Push(new IrisObject(xTarget, propertyToInit.Owner));
                         break;
@@ -262,13 +269,13 @@ public partial class Decompiler
                             .FirstOrDefault(s => s.Name == key)?
                             .Type;
 
-                        var targetInstance = (XElement)ToXmlFriendlyObject(stack.Peek());
+                        var targetInstance = ToXmlElement(stack.Peek(), null);
                         var dictValueObj = IrisObject.Create(dictValue, dictValueType, _context, initType);
 
                         var targetDictPropertyIndex = (ushort)instruction.Operands.ElementAt(0).Value;
                         var xKeyValue = targetDictPropertyIndex is ushort.MaxValue
-                            ? PropertyDictionaryAddOnXElement(targetInstance, dictValueObj, key)
-                            : PropertyDictionaryAddOnXElement(targetInstance, _context.ImportTables.PropertyImports[targetDictPropertyIndex], dictValueObj, key);
+                            ? PropertyDictionaryAddOnXElement(targetInstance, dictValueObj, key, instruction.Offset)
+                            : PropertyDictionaryAddOnXElement(targetInstance, _context.ImportTables.PropertyImports[targetDictPropertyIndex], dictValueObj, key, instruction.Offset);
                         xKeyValue.SetOffset(instruction);
                         break;
 
@@ -276,9 +283,8 @@ public partial class Decompiler
                         var valueToAdd = stack.Pop();
                         var valueToAddObj = IrisObject.Create(valueToAdd, null, _context, initType);
 
-                        var targetInstance2 = (XElement)ToXmlFriendlyObject(stack.Peek());
+                        var targetInstance2 = ToXmlElement(stack.Peek(), null);
 
-                        XObject xListItem;
                         var targetListPropertyIndex = (ushort)instruction.Operands.First().Value;
                         if (targetListPropertyIndex != ushort.MaxValue)
                         {
@@ -293,14 +299,12 @@ public partial class Decompiler
                                 };
                             }
 
-                            xListItem = PropertyListAddOnXElement(targetInstance2, targetListProperty, valueToAddObj);
+                            PropertyListAddOnXElement(targetInstance2, targetListProperty, valueToAddObj, instruction.Offset);
                         }
                         else
                         {
-                            xListItem = PropertyListAddOnXElement(targetInstance2, valueToAddObj);
+                            PropertyListAddOnXElement(targetInstance2, valueToAddObj, instruction.Offset);
                         }
-
-                        xListItem.SetOffset(instruction);
                         break;
 
                     case OpCode.JumpIfDictionaryContains:
@@ -369,42 +373,25 @@ public partial class Decompiler
         return elem;
     }
 
-    private object ToXmlFriendlyObject(object obj)
+    private static object UnwrapObject(object obj)
     {
-        if (obj is Disassembler.RawConstantInfo rci)
-        {
-            obj = rci.Value;
-        }
-        else if (obj is IrisObject irisObj)
-        {
-            obj = irisObj.Object;
-        }
-
         return obj switch
         {
-            string str => str,
-            null => "{null}",
-            bool b => b ? "true" : "false",
-            IStringEncodable strEnc => strEnc.EncodeString(),
-            ExpressionSyntax expr => FormatInlineExpression(expr),
-            SymbolReference symRef => '{' + symRef.Symbol + '}',
-            IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
-
-            Layout.ILayout layoutObj
-                when Layout.PredefinedLayouts.TryConvertToString(layoutObj, out var layoutName)
-                => layoutName,
-
-            XElement xElem => xElem,
-
-            _ => SerializeToXml(obj)
+            Disassembler.RawConstantInfo rci => rci.Value,
+            IrisObject irisObj => irisObj.Object,
+            _ => obj
         };
     }
 
-    private XElement SerializeToXml(object obj)
+    private XElement ToXmlElement(object obj, uint? offset)
     {
+        obj = UnwrapObject(obj);
+        if (obj is XElement xObj)
+            return xObj;
+        
         var type = Disassembler.GuessTypeSchema(obj.GetType(), _context.LoadResult);
 
-        XElement xObj = new(_context.GetXName(type));
+        xObj = new(_context.GetXName(type));
         var defaultObj = type.ConstructDefault();
 
         foreach (var prop in type.Properties)
@@ -415,77 +402,67 @@ public partial class Decompiler
             if (propValue == defaultPropValue || propValue.Equals(defaultPropValue))
                 continue;
 
-            PropertyAssignOnXElement(xObj, prop, new(propValue, prop.PropertyType));
+            PropertyAssignOnXElement(xObj, prop, new(propValue, prop.PropertyType), offset);
         }
 
         return xObj;
     }
 
-    private XObject PropertyAssignOnXElement(XElement xTarget, PropertySchema property, IrisObject value)
+    private XObject PropertyAssignOnXElement(XElement xTarget, PropertySchema property, IrisObject value, uint? offset)
     {
-        object xfValue = ToXmlFriendlyObject(value);
-
-        switch (xfValue)
+        var expression = IrisExpression.ToSyntax(value, property.PropertyType, offset, _context, false);
+        if (expression is not null)
         {
-            case XElement xValue:
-                var xProperty = GetOrCreateElement(xTarget, _nsUix + property.Name);
-
-                // Flatten collections
-                if (typeof(System.Collections.IList).IsAssignableFrom(value.Type.RuntimeType)
-                    || typeof(System.Collections.IDictionary).IsAssignableFrom(value.Type.RuntimeType))
-                {
-                    xProperty.Add(xValue.Elements());
-                }
-                else
-                {
-                    xProperty.Add(xValue);
-                }
-
-                return xProperty;
-
-            case string strValue:
-                var xAttr = new XAttribute(property.Name, strValue);
-                xTarget.Add(xAttr);
-                return xAttr;
-
-            default:
-                throw new InvalidOperationException();
+            XIrisExpressionAttribute xAttr = new(property.Name, expression);
+            xTarget.Add(xAttr);
+            return xAttr;
         }
+
+        var xValue = ToXmlElement(value, offset);
+        var xProperty = GetOrCreateElement(xTarget, _nsUix + property.Name);
+
+        // Flatten collections
+        if (typeof(System.Collections.IList).IsAssignableFrom(value.Type.RuntimeType)
+            || typeof(System.Collections.IDictionary).IsAssignableFrom(value.Type.RuntimeType))
+        {
+            xProperty.Add(xValue.Elements());
+        }
+        else
+        {
+            xProperty.Add(xValue);
+        }
+
+        return xProperty;
     }
 
-    private XElement PropertyListAddOnXElement(XElement xTarget, PropertySchema property, IrisObject value)
+    private XElement PropertyListAddOnXElement(XElement xTarget, PropertySchema property, IrisObject value, uint? offset)
     {
         var xList = GetOrCreateElement(xTarget, _nsUix + property.Name);
-        return PropertyListAddOnXElement(xList, value);
+        return PropertyListAddOnXElement(xList, value, offset);
     }
 
-    private XElement PropertyListAddOnXElement(XElement xList, IrisObject value)
+    private XElement PropertyListAddOnXElement(XElement xList, IrisObject value, uint? offset)
     {
-        object xValue = ToXmlFriendlyObject(value);
-
         XElement xListEntry;
-
-        switch (xValue)
+        
+        var expression = IrisExpression.ToSyntax(value.Object, offset, _context, false);
+        if (expression is not null)
         {
-            case string strValue:
-                xListEntry = new(_context.GetXName(value.Type));
-                xListEntry.SetAttributeValue(value.Type.Name, strValue);
-                break;
-            case XElement xValueELem:
-                xListEntry = xValueELem;
-                break;
-            default:
-                throw new InvalidOperationException();
+            xListEntry = new(_context.GetXName(value.Type));
+            xListEntry.Add(new XIrisExpressionAttribute(value.Type.Name, expression));
+        }
+        else
+        {
+            xListEntry = ToXmlElement(value, offset);
         }
 
         xList.Add(xListEntry);
-
         return xListEntry;
     }
 
-    private XElement PropertyDictionaryAddOnXElement(XElement xDictionary, IrisObject value, string key)
+    private XElement PropertyDictionaryAddOnXElement(XElement xDictionary, IrisObject value, string key, uint? offset)
     {
-        var xDictionaryEntry = PropertyListAddOnXElement(xDictionary, value);
+        var xDictionaryEntry = PropertyListAddOnXElement(xDictionary, value, offset);
 
         if (xDictionaryEntry.Attribute("Name") is null)
         {
@@ -499,9 +476,9 @@ public partial class Decompiler
         return xDictionaryEntry;
     }
 
-    private XElement PropertyDictionaryAddOnXElement(XElement xTarget, PropertySchema property, IrisObject value, string key)
+    private XElement PropertyDictionaryAddOnXElement(XElement xTarget, PropertySchema property, IrisObject value, string key, uint? offset)
     {
         var xDictionary = GetOrCreateElement(xTarget, _nsUix + property.Name);
-        return PropertyDictionaryAddOnXElement(xDictionary, value, key);
+        return PropertyDictionaryAddOnXElement(xDictionary, value, key, offset);
     }
 }

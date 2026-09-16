@@ -5,6 +5,7 @@ using Microsoft.Iris.Asm.Models;
 using Microsoft.Iris.Markup;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
 using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
@@ -15,7 +16,7 @@ internal class IrisExpression
 {
     private static Dictionary<ulong, SyntaxKind> _predefinedTypeMap = null;
 
-    public static ExpressionSyntax ToSyntax(object obj, uint offset, DecompileContext context)
+    public static ExpressionSyntax ToSyntax(object obj, uint? offset, DecompileContext context, bool useFallback = true)
     {
         var expr = obj switch
         {
@@ -23,22 +24,30 @@ internal class IrisExpression
             int intValue => LiteralExpression(SyntaxKind.NumericLiteralExpression, Literal(intValue)),
             bool boolValue => LiteralExpression(boolValue ? SyntaxKind.TrueLiteralExpression : SyntaxKind.FalseLiteralExpression),
             string strValue => LiteralExpression(SyntaxKind.StringLiteralExpression, Literal(strValue)),
-            IStringEncodable strEnc => ParseExpression(strEnc.EncodeString()),
-
-            Disassembler.RawConstantInfo constantInfo => ToSyntax(constantInfo.Value, constantInfo.Type, offset, context),
-            IrisObject irisObj => ToSyntax(irisObj.Object, irisObj.Type, offset, context),
-            SymbolReference symbolRef => ToSyntax(symbolRef),
-            TypeSchema typeSchema => ToSyntax(typeSchema, context),
-
+            IStringEncodable strEnc => LiteralExpression(SyntaxKind.StringLiteralExpression, Literal(strEnc.EncodeString())),
+            Layout.ILayout layoutObj
+                when Layout.PredefinedLayouts.TryConvertToString(layoutObj, out var layoutName)
+                => LiteralExpression(SyntaxKind.StringLiteralExpression, Literal(layoutName)),
+            
             ExpressionSyntax exprSyn => exprSyn,
+            IFormattable formattable => LiteralExpression(SyntaxKind.StringLiteralExpression,
+                Literal(formattable.ToString(null, CultureInfo.InvariantCulture))),
 
-            _ => IdentifierName(obj.ToString())
+            Disassembler.RawConstantInfo constantInfo => ToSyntax(constantInfo.Value, constantInfo.Type, offset, context, useFallback),
+            IrisObject irisObj => ToSyntax(irisObj.Object, irisObj.Type, offset, context, useFallback),
+            SymbolReference symbolRef => ToSyntax(symbolRef, offset),
+            TypeSchema typeSchema => ToSyntax(typeSchema, offset, context),
+
+            _ => null
         };
 
-        return expr.WithOffset(offset);
+        if (expr is null && useFallback)
+            expr = IdentifierName(obj.ToString()!);
+
+        return expr?.WithOffset(offset);
     }
 
-    public static TypeSyntax ToSyntax(TypeSchema type, DecompileContext context)
+    public static TypeSyntax ToSyntax(TypeSchema type, uint? offset, DecompileContext context)
     {
         if (TryMapPredefinedType(type, out var kind))
             return PredefinedType(Token(kind));
@@ -63,12 +72,13 @@ internal class IrisExpression
             typeName = context.GetQualifiedName(innerType);
         }
 
-        return IdentifierName(typeName.ToString());
+        return IdentifierName(typeName.ToString()).WithOffset(offset);
     }
 
-    public static IdentifierNameSyntax ToSyntax(SymbolReference symbolRef) => IdentifierName(symbolRef.Symbol);
+    public static IdentifierNameSyntax ToSyntax(SymbolReference symbolRef, uint? offset) =>
+        IdentifierName(symbolRef.Symbol).WithOffset(offset);
 
-    public static ExpressionSyntax ToSyntax(object obj, TypeSchema type, uint offset, DecompileContext context)
+    public static ExpressionSyntax ToSyntax(object obj, TypeSchema type, uint? offset, DecompileContext context, bool useFallback = true)
     {
         return obj switch
         {
@@ -78,7 +88,7 @@ internal class IrisExpression
                 IdentifierName(obj.ToString())
             ).WithOffset(offset),
 
-            _ => ToSyntax(obj, offset, context),
+            _ => ToSyntax(obj, offset, context, useFallback),
         };
     }
 

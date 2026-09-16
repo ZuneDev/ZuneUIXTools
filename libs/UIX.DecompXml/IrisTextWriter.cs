@@ -1,14 +1,14 @@
-﻿using Microsoft.Iris.Debug.Symbols;
-using System;
+﻿using System;
 using System.IO;
+using Microsoft.Iris.Debug.SourceMap;
 
 namespace Microsoft.Iris.DecompXml;
 
 internal class IrisTextWriter : StringWriter
 {
-    private int _currentLineIndex, _currentColumnIndex;
+    private uint _currentLineIndex, _currentColumnIndex;
 
-    public SourcePosition Position => new(_currentLineIndex + 1, _currentColumnIndex + 1);
+    public PositionRecord Position => new(_currentLineIndex, _currentColumnIndex);
 
     public override void Write(char[] buffer, int index, int count)
     {
@@ -48,7 +48,8 @@ internal class IrisTextWriter : StringWriter
             lastNewLineIndex = c;
         }
 
-        _currentColumnIndex += buffer.Length - lastNewLineIndex;
+        var newColumnIndex = _currentColumnIndex + buffer.Length - lastNewLineIndex;
+        _currentColumnIndex = (uint)newColumnIndex;
     }
 
     private bool IsAtNewLine(ReadOnlySpan<char> buffer, int index)

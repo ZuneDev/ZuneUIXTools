@@ -10,7 +10,7 @@ namespace UIXC.Commands;
 
 public class CompileCommand : CompilerCommandBase<CompileCommand.Settings>
 {
-    public override int Execute(CommandContext context, Settings settings)
+    public override async Task<int> ExecuteAsync(CommandContext context, Settings settings)
     {
         if (settings.Compilands is null || settings.Compilands.Length <= 0)
         {

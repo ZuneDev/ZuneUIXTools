@@ -1,7 +1,10 @@
-﻿using Microsoft.Iris.Debug.Symbols;
-using System;
+﻿using System;
 using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Iris.Debug.SourceMap;
+using Microsoft.Iris.Debug.SourceMap.Serialization;
 
 namespace Microsoft.Iris.DebugAdapter;
 
@@ -10,55 +13,33 @@ public class DebugSymbolResolver(string symbolDir, string? sourceDir)
     private readonly DirectoryInfo _symbolDir = new(symbolDir);
     private readonly DirectoryInfo? _sourceDir = sourceDir is not null ? new(sourceDir) : null;
 
-    public ApplicationDebugSymbols? GetForApplication(string? application)
-    {
-        if (application is null)
-            return null;
-
-        var fileName = $"{application}.asym.json";
-        var asymFile = FindFile(fileName, _symbolDir);
-
-        if (asymFile is null)
-            return null;
-
-        using var stream = asymFile.OpenRead();
-        using var reader = new StreamReader(stream);
-        return DebugSymbolsJsonParser.ParseForApplication(reader.ReadToEnd());
-    }
-
-    public FileDebugSymbols? GetForFile(string? file, string? application = null)
+    public async Task<SourceMapRecord?> GetForFile(string? file, CancellationToken cancellationToken = default)
     {
         if (file is null)
             return null;
 
-        var fileName = $"{file}.fsym.json";
-        var fsymFile = FindFile(fileName, _symbolDir);
+        var fileName = $"{file}.sourcemap";
+        var sourceMapFile = FindFile(fileName, _symbolDir);
 
-        if (fsymFile is not null)
-        {
-            using var stream = fsymFile.OpenRead();
-            using var reader = new StreamReader(stream);
-            var fsym = DebugSymbolsJsonParser.ParseForFile(reader.ReadToEnd());
-
-            var sourceFile = FindFile(file, _sourceDir);
-            if (sourceFile is not null)
-            {
-                using var sourceStream = sourceFile.OpenRead();
-                using var sourceReader = new StreamReader(sourceStream);
-                fsym.SetSourceCode(sourceReader.ReadToEnd());
-            }
-
-            return fsym;
-        }
+        if (sourceMapFile is null)
+            return null;
         
-        if (application is null)
-            return null;
+        await using var stream = sourceMapFile.OpenRead();
+        var sourceMap = await JsonSourceMapSerializer.DeserializeAsync(
+            stream, _sourceDir?.FullName ?? "", cancellationToken);
 
-        var asym = GetForApplication(application);
-        if (asym is null)
-            return null;
+        foreach (var sourceRecord in sourceMap.Sources.Where(s => s.Content is null && s.Url is not null))
+        {
+            var sourceFile = FindFile(file, _sourceDir);
+            if (sourceFile is null)
+                continue;
+                
+            await using var sourceStream = sourceFile.OpenRead();
+            using var sourceReader = new StreamReader(sourceStream);
+            sourceRecord.Content = await sourceReader.ReadToEndAsync(cancellationToken);
+        }
 
-        return asym.GetForFile(fileName);
+        return sourceMap;
     }
 
     private static FileInfo? FindFile(string fileName, DirectoryInfo? dir)
