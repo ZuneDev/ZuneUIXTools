@@ -120,8 +120,11 @@ public static class JsonSourceMapSerializer
 
     internal static JsonSourceMap Encode(SourceMapRecord sourceMap, string baseUrl, string sourceRoot = "")
     {
-        if (!sourceRoot.EndsWith("/"))
+        if (sourceRoot.Length > 0 && !sourceRoot.EndsWith("/"))
             sourceRoot += "/";
+        
+        if (baseUrl.Length > 0 && !baseUrl.EndsWith("/"))
+            baseUrl += "/";
         
         JsonSourceMap jsonSourceMap = new()
         {
@@ -142,7 +145,7 @@ public static class JsonSourceMapSerializer
                 : sourceRecord.Url;
             
             if (!sourceUrlIndexMap.ContainsKey(sourceRecord.Url))
-                sourceUrlIndexMap[relativeSourceUrl] = s;
+                sourceUrlIndexMap[sourceRecord.Url] = s;
             
             jsonSourceMap.Sources[s] = relativeSourceUrl;
             jsonSourceMap.SourcesContent[s] = sourceRecord.Content;
@@ -229,7 +232,8 @@ public static class JsonSourceMapSerializer
         }
         
         // Remove trailing comma
-        completeMappingsStringBuilder.Remove(completeMappingsStringBuilder.Length - 1, 1);
+        if (completeMappingsStringBuilder.Length > 0)
+            completeMappingsStringBuilder.Remove(completeMappingsStringBuilder.Length - 1, 1);
         
         jsonSourceMap.Names = [.. nameMap.Keys];
         jsonSourceMap.Mappings = completeMappingsStringBuilder.ToString();

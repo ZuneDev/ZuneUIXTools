@@ -18,7 +18,7 @@ public class DebugSymbolResolver(string symbolDir, string? sourceDir)
         if (file is null)
             return null;
 
-        var fileName = $"{file}.sourcemap";
+        var fileName = $"{file}.map";
         var sourceMapFile = FindFile(fileName, _symbolDir);
 
         if (sourceMapFile is null)

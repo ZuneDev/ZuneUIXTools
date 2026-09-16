@@ -41,13 +41,27 @@ public class DecompileCommand : CompilerCommandBase<DecompileCommand.Settings>
             }
             else
             {
-                var compilableFiles = Directory.EnumerateFiles(inputPath, "*", SearchOption.AllDirectories)
-                    .Where(File.Exists)
-                    .Select(f => f.ToLowerInvariant())
-                    .Where(f => f.EndsWith(".uixa") || f.EndsWith(".uix") || f.EndsWith(".uib"));
-                enumeratedInputs.AddRange(compilableFiles);
+                foreach (var candidateFilePath in Directory.EnumerateFiles(inputPath, "*", SearchOption.AllDirectories))
+                {
+                    if (!File.Exists(candidateFilePath))
+                        continue;
+
+                    var candidateFileExtension = Path.GetExtension(candidateFilePath).ToUpperInvariant();
+                    if (!candidateFileExtension.EndsWith(".UIX") && !candidateFileExtension.EndsWith(".UIB"))
+                        continue;
+
+                    var decompilableFilePath = candidateFilePath;
+                    if (!decompilableFilePath.Contains("://"))
+                        decompilableFilePath = $"file://{decompilableFilePath}";
+                    
+                    enumeratedInputs.Add(decompilableFilePath);
+                }
             }
         }
+        
+        var inputPaths = settings.Inputs
+            .Select(p => p.Contains("://") ? p : $"file://{p}")
+            .ToList();
 
         var repoSources = enumeratedInputs.ToList();
         if (settings.DataTable is not null)
@@ -101,13 +115,17 @@ public class DecompileCommand : CompilerCommandBase<DecompileCommand.Settings>
 
                 if (settings.SymbolDir is not null && decompiler.DebugSymbols is not null)
                 {
-                    var sourceName = Path.GetFileName(decompiler.DebugSymbols.File);
+                    var sourceName = Path.GetFileName(loadResult.Uri);
                     AnsiConsole.WriteLine($"Writing source map for {sourceName}...");
                     
+                    // Figure out suitable base URL
+                    var parentDirectory = inputPaths.FirstOrDefault(i => loadResult.Uri.StartsWith(i) && loadResult.Uri.Length > i.Length);
+                    var baseUrl = parentDirectory ?? "";
+                    
                     Directory.CreateDirectory(settings.SymbolDir);
-                    var mapPath = Path.Combine(settings.SymbolDir, $"{sourceName}.sourcemap");
+                    var mapPath = Path.Combine(settings.SymbolDir, $"{sourceName}.map");
                     await using var mapStream = File.Create(mapPath);
-                    await JsonSourceMapSerializer.SerializeAsync(mapStream, decompiler.DebugSymbols, "");
+                    await JsonSourceMapSerializer.SerializeAsync(mapStream, decompiler.DebugSymbols, baseUrl);
                 }
 
                 return source;
@@ -119,14 +137,14 @@ public class DecompileCommand : CompilerCommandBase<DecompileCommand.Settings>
             goto done;
         }
 
-        foreach (var input in enumeratedInputs)//.Where(f => !f.EndsWith(settings.Language.GetExtension())))
+        foreach (var input in enumeratedInputs)
         {
             try
             {
                 var uibLoadResult = LoadIrisFile(input, settings);
                 if (uibLoadResult.Status != LoadResultStatus.Success)
                     throw new Exception($"Failed to load UIB source from {uibLoadResult.ErrorContextUri}");
-
+                
                 var decompiledSource = await decompilerMethod(uibLoadResult);
 
                 var output = GetOutputPath(settings, input);
@@ -177,9 +195,6 @@ public class DecompileCommand : CompilerCommandBase<DecompileCommand.Settings>
     {
         if (!TryResolvePath(input, GetSearchPaths(settings), out var inputPath))
             inputPath = input;
-
-        if (!inputPath.Contains("://"))
-            inputPath = $"file://{inputPath}";
 
         var uibLoadResult = MarkupSystem.Load(inputPath, MarkupSystem.RootIslandId);
         uibLoadResult.FullLoad();
