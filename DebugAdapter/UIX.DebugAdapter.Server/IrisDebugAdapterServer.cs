@@ -2,7 +2,6 @@
 using Microsoft.Iris.Debug;
 using Microsoft.Iris.Debug.Data;
 using Microsoft.Iris.DebugAdapter.Server.Handlers;
-using Newtonsoft.Json.Linq;
 using OmniSharp.Extensions.DebugAdapter.Protocol.Events;
 using OmniSharp.Extensions.DebugAdapter.Server;
 using System;
@@ -98,7 +97,7 @@ public class IrisDebugAdapterServer : IDebuggerServer, IRemoteDebuggerState, IDi
             ;
         });
         
-        await Server.Initialize(default).ConfigureAwait(false);
+        await Server.Initialize(CancellationToken.None).ConfigureAwait(false);
 
         Connected?.Invoke(this, EventArgs.Empty);
 
@@ -120,7 +119,7 @@ public class IrisDebugAdapterServer : IDebuggerServer, IRemoteDebuggerState, IDi
     public async Task WaitForShutdownAsync() => await _serverStopped.Task.ConfigureAwait(false);
 
     public event EventHandler? SessionEnded;
-    public event Action<IDebuggerState, object> Connected;
+    public event Action<IDebuggerState, object>? Connected;
 
     internal void OnSessionEnded() => SessionEnded?.Invoke(this, EventArgs.Empty);
 
