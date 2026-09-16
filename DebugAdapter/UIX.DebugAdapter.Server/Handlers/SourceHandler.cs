@@ -1,24 +1,29 @@
-﻿using OmniSharp.Extensions.DebugAdapter.Protocol.Requests;
-using System.Diagnostics;
+﻿using System.Collections.Generic;
+using OmniSharp.Extensions.DebugAdapter.Protocol.Requests;
 using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using OmniSharp.Extensions.DebugAdapter.Protocol.Models;
 
 namespace Microsoft.Iris.DebugAdapter.Server.Handlers;
 
 internal class SourceHandler(DebugSymbolResolver symbolResolver) : ISourceHandler, ILoadedSourcesHandler
 {
     private const string MIME_IRIS_UIX_XML = "application/vnd.microsoft.iris.uix+xml";
+    private static readonly SourceResponse EmptySourceResponse = new()
+    {
+        Content = ""
+    };
 
     public async Task<SourceResponse> Handle(SourceArguments request, CancellationToken cancellationToken)
     {
-        Debugger.Launch();
-        Debugger.Break();
-
         var sourceMap = await symbolResolver.GetForFile(request.Source?.Name, cancellationToken);
         if (sourceMap is null)
-            return new SourceResponse();
+        {
+            System.Diagnostics.Debug.WriteLine($"Source not found for file: {request.Source?.Name}");
+            return EmptySourceResponse;
+        }
 
         var source = sourceMap.Sources.FirstOrDefault();
 
@@ -36,17 +41,27 @@ internal class SourceHandler(DebugSymbolResolver symbolResolver) : ISourceHandle
                 MimeType = MIME_IRIS_UIX_XML
             };
 
-        return new();
+        return EmptySourceResponse;
     }
 
     public async Task<LoadedSourcesResponse> Handle(LoadedSourcesArguments request, CancellationToken cancellationToken)
     {
-        Debugger.Launch();
-        Debugger.Break();
+        List<Source> sources = [];
 
+        await foreach (var sourceMap in symbolResolver.GetAllAsync(cancellationToken))
+        {
+            Source source = new()
+            {
+                // TODO: Swap these properties in the decompiler
+                Name = sourceMap.Sources.First().Url,
+                Path = sourceMap.File
+            };
+            sources.Add(source);
+        }
+        
         return new()
         {
-            Sources = []
+            Sources = sources
         };
     }
 }

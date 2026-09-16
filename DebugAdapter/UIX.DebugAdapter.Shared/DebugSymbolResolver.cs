@@ -1,6 +1,8 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Iris.Debug.SourceMap;
@@ -24,13 +26,29 @@ public class DebugSymbolResolver(string symbolDir, string? sourceDir)
         if (sourceMapFile is null)
             return null;
         
+        return await ReadSourceMap(sourceMapFile, cancellationToken);
+    }
+
+    public async IAsyncEnumerable<SourceMapRecord> GetAllAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        foreach (var symbolFile in _symbolDir.EnumerateFiles())
+        {
+            if (!symbolFile.FullName.EndsWith(".map", StringComparison.InvariantCultureIgnoreCase))
+                continue;
+
+            yield return await ReadSourceMap(symbolFile, cancellationToken);
+        }
+    }
+
+    private async Task<SourceMapRecord> ReadSourceMap(FileInfo sourceMapFile, CancellationToken cancellationToken = default)
+    {
         await using var stream = sourceMapFile.OpenRead();
         var sourceMap = await JsonSourceMapSerializer.DeserializeAsync(
             stream, _sourceDir?.FullName ?? "", cancellationToken);
 
         foreach (var sourceRecord in sourceMap.Sources.Where(s => s.Content is null && s.Url is not null))
         {
-            var sourceFile = FindFile(file, _sourceDir);
+            var sourceFile = FindFile(Path.GetFileName(sourceRecord.Url), _sourceDir);
             if (sourceFile is null)
                 continue;
                 
@@ -41,7 +59,7 @@ public class DebugSymbolResolver(string symbolDir, string? sourceDir)
 
         return sourceMap;
     }
-
+    
     private static FileInfo? FindFile(string fileName, DirectoryInfo? dir)
     {
         return dir?
