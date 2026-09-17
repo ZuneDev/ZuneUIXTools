@@ -18,7 +18,7 @@ internal class SourceHandler(DebugSymbolResolver symbolResolver) : ISourceHandle
 
     public async Task<SourceResponse> Handle(SourceArguments request, CancellationToken cancellationToken)
     {
-        var sourceMap = await symbolResolver.GetForFile(request.Source?.Name, cancellationToken);
+        var sourceMap = await symbolResolver.GetForFile(request.Source?.Path ?? request.Source?.Name, cancellationToken);
         if (sourceMap is null)
         {
             System.Diagnostics.Debug.WriteLine($"Source not found for file: {request.Source?.Name}");

@@ -5,6 +5,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Iris.Data;
 using Microsoft.Iris.Debug.SourceMap;
 using Microsoft.Iris.Debug.SourceMap.Serialization;
 
@@ -14,11 +15,15 @@ public class DebugSymbolResolver(string symbolDir, string? sourceDir)
 {
     private readonly DirectoryInfo _symbolDir = new(symbolDir);
     private readonly DirectoryInfo? _sourceDir = sourceDir is not null ? new(sourceDir) : null;
+    private readonly Dictionary<string, SourceMapRecord> _sourceMapCache = new();
 
     public async Task<SourceMapRecord?> GetForFile(string? file, CancellationToken cancellationToken = default)
     {
         if (file is null)
             return null;
+        
+        if (_sourceMapCache.TryGetValue(file, out var sourceMap))
+            return sourceMap;
 
         var fileName = $"{file}.map";
         var sourceMapFile = FindFile(fileName, _symbolDir);
@@ -26,7 +31,9 @@ public class DebugSymbolResolver(string symbolDir, string? sourceDir)
         if (sourceMapFile is null)
             return null;
         
-        return await ReadSourceMap(sourceMapFile, cancellationToken);
+        sourceMap = await ReadSourceMap(sourceMapFile, cancellationToken);
+        _sourceMapCache[file] = sourceMap;
+        return sourceMap;
     }
 
     public async IAsyncEnumerable<SourceMapRecord> GetAllAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
@@ -48,7 +55,7 @@ public class DebugSymbolResolver(string symbolDir, string? sourceDir)
 
         foreach (var sourceRecord in sourceMap.Sources.Where(s => s.Content is null && s.Url is not null))
         {
-            var sourceFile = FindFile(Path.GetFileName(sourceRecord.Url), _sourceDir);
+            var sourceFile = FindFile(sourceRecord.Url, _sourceDir);
             if (sourceFile is null)
                 continue;
                 
@@ -60,11 +67,24 @@ public class DebugSymbolResolver(string symbolDir, string? sourceDir)
         return sourceMap;
     }
     
-    private static FileInfo? FindFile(string fileName, DirectoryInfo? dir)
+    private static FileInfo? FindFile(string filePath, DirectoryInfo? dir)
     {
+        var fileName = Resource.GetResourceFileName(filePath);
+        
         return dir?
             .EnumerateFiles()
-            .FirstOrDefault(f => AreEquivalentFileNames(f.Name, fileName));
+            .Select(f =>
+            {
+                var rank = int.MaxValue;
+                if (AreEquivalentFileNames(f.FullName, filePath))
+                    rank = 0;
+                else if (AreEquivalentFileNames(f.Name, fileName))
+                    rank = 1;
+                return (f, rank);
+            })
+            .Where(a => a.rank != int.MaxValue)
+            .OrderBy(a => a.rank)
+            .FirstOrDefault().f;
     }
 
     private static bool AreEquivalentFileNames(string fileName1, string fileName2)

@@ -8,6 +8,8 @@ using System;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Iris.DebugAdapter.Server.State;
+using Microsoft.Iris.Markup;
 
 namespace Microsoft.Iris.DebugAdapter.Server;
 
@@ -15,12 +17,19 @@ public class IrisDebugAdapterServer : IDebuggerServer, IRemoteDebuggerState, IDi
 {
     private readonly TaskCompletionSource<bool> _serverStopped;
     private readonly ManualResetEventSlim _continueSignal = new(initialState: false);
+    private readonly ManualResetEventSlim _serverStarted = new(initialState: false);
     private Stream _inputStream, _outputStream;
     private InterpreterCommand _debuggerCommand;
+    
+    private readonly DebugSymbolResolver _symbolResolver;
+    private readonly ApplicationState _applicationState;
 
     public IrisDebugAdapterServer(IrisDebugServerOptions options)
     {
         _serverStopped = new();
+        
+        _symbolResolver = new(options.SymbolDir, options.SourceDir);
+        _applicationState = new();
 
         Options = options;
         ConnectionString = options.ConnectionString;
@@ -35,13 +44,11 @@ public class IrisDebugAdapterServer : IDebuggerServer, IRemoteDebuggerState, IDi
         get => _debuggerCommand;
         set
         {
+            var previousCommand = _debuggerCommand;
             _debuggerCommand = value;
 
-            if (value is not InterpreterCommand.Break)
+            if (value != previousCommand && value is not InterpreterCommand.Break)
                 _continueSignal.Set();
-
-            if (Server is null)
-                return;
         }
     }
 
@@ -55,18 +62,15 @@ public class IrisDebugAdapterServer : IDebuggerServer, IRemoteDebuggerState, IDi
     {
         Server = DebugAdapterServer.Create(options =>
         {
-            // We need to let the PowerShell Context Service know that we are in a debug session
-            // so that it doesn't send the powerShell/startDebugger message.
-            //_psesHost = ServiceProvider.GetService<PsesInternalHost>();
-            //_psesHost.DebugContext.IsDebugServerActive = true;
-
             options
                 .WithInput(_inputStream)
                 .WithOutput(_outputStream)
                 .WithServices(serviceCollection =>
                     serviceCollection
                         .AddOptions()
-                        .AddIrisDebugServices(this, Options.SymbolDir, Options.SourceDir)
+                        .AddSingleton<IDebuggerServer>(this)
+                        .AddSingleton(_symbolResolver)
+                        .AddSingleton(_applicationState)
                 )
                 // TODO: Consider replacing all WithHandler with AddSingleton
                 .WithHandler<AttachHandler>()
@@ -101,6 +105,7 @@ public class IrisDebugAdapterServer : IDebuggerServer, IRemoteDebuggerState, IDi
             ;
         });
         
+        _serverStarted.Set();
         await Server.Initialize(CancellationToken.None).ConfigureAwait(false);
 
         Connected?.Invoke(this, EventArgs.Empty);
@@ -132,8 +137,25 @@ public class IrisDebugAdapterServer : IDebuggerServer, IRemoteDebuggerState, IDi
         return [];
     }
 
+    public void LogInterpreterEnter(InterpreterContext interpreterContext)
+    {
+        _applicationState.StackFrames.Push(new(interpreterContext));
+    }
+
+    public void LogInterpreterExit(InterpreterContext interpreterContext)
+    {
+        var completedStackFrame = _applicationState.StackFrames.Pop();
+        // if (!interpreterContext.LoadResult.Uri.Equals(completedStackFrame.InterpreterContext.LoadResult.Uri))
+        //     throw new UnreachableException($"Completed stack frame didn't match: {completedStackFrame.InterpreterContext.LoadResult.Uri} != {interpreterContext.LoadResult.Uri}");
+    }
+
     public void LogInterpreterDecode(object context, InterpreterInstruction instruction)
     {
+        var currentStackFrame = _applicationState.StackFrames.Peek();
+        // if (!currentStackFrame.InterpreterContext.LoadResult.Uri.Equals(instruction.LoadUri))
+        //     throw new UnreachableException($"Completed stack frame didn't match: {currentStackFrame.InterpreterContext.LoadResult.Uri} != {instruction.LoadUri}");
+        
+        currentStackFrame.CurrentOffset = instruction.Offset;
     }
 
     public void LogInterpreterExecute(object context, InterpreterEntry entry)
@@ -149,20 +171,24 @@ public class IrisDebugAdapterServer : IDebuggerServer, IRemoteDebuggerState, IDi
         if (DebuggerCommand is InterpreterCommand.Break)
         {
             _continueSignal.Reset();
-
-            Server?.SendStopped(new()
+            
+            _serverStarted.Wait();
+            if (Server is null)
+                return;
+            
+            Server.SendStopped(new()
             {
-                Reason = new("unknown"),
+                Reason = new("pause"),
                 ThreadId = 0,
             });
 
             _continueSignal.Wait();
+            
+            Server.SendContinued(new()
+            {
+                ThreadId = 0,
+            });
         }
-
-        Server?.SendContinued(new()
-        {
-            ThreadId = 0,
-        });
     }
 
     public void Start()
@@ -171,13 +197,14 @@ public class IrisDebugAdapterServer : IDebuggerServer, IRemoteDebuggerState, IDi
 
         Thread serverThread = new(() =>
         {
-            _ = StartAsync();
-            //.ContinueWith(t =>
-            //{
-            //    if (t.Exception is not null)
-            //        System.Diagnostics.Debug.WriteLine(t.Exception);
-            //});
+            _ = StartAsync()
+                .ContinueWith(t =>
+                {
+                    if (t.Exception is not null)
+                        System.Diagnostics.Debug.WriteLine(t.Exception);
+                });
         });
+        serverThread.Name = "DebugAdapterServerThread";
         serverThread.IsBackground = true;
         serverThread.Start();
     }

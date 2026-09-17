@@ -1,4 +1,4 @@
-﻿namespace Microsoft.Iris.DebugAdapter;
+﻿namespace Microsoft.Iris.DebugAdapter.Server;
 
 public class IrisDebugServerOptions
 {
