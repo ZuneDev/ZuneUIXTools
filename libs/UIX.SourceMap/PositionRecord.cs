@@ -68,4 +68,12 @@ public record OriginalSpanRecord(uint Line, uint Column, uint EndLine, uint EndC
     public PositionRecord End => new(EndLine, EndColumn);
     
     public bool Contains(PositionRecord position) => Start <= position && position < End;
+
+    public long EstimateLength()
+    {
+        if (StartLine == EndLine)
+            return EndColumn - StartColumn;
+
+        return 100 * (StartLine - EndLine) - StartColumn + EndColumn;
+    }
 }

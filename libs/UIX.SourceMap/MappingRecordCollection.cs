@@ -18,6 +18,9 @@ public class MappingRecordCollection : List<MappingRecord>
     {
         return this
             .OrderBy(m => m.OriginalPosition)
+            .ThenBy(m => m.OriginalPosition is OriginalSpanRecord originalSpanRecord
+                ? originalSpanRecord.EstimateLength()
+                : long.MaxValue)
             .SkipWhile(m => m.OriginalPosition < originalPosition)
             .FirstOrDefault(m => m.OriginalPosition is not OriginalSpanRecord originalSpanRecord
                 || originalSpanRecord.Contains(originalPosition));
