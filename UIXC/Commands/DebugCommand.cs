@@ -1,5 +1,4 @@
 ﻿using Microsoft.Iris.Debug;
-using Microsoft.Iris.Debug.SystemNet;
 using Microsoft.Iris.DebugAdapter.Client;
 using Spectre.Console;
 using Spectre.Console.Cli;
@@ -21,23 +20,7 @@ public class DebugCommand : AsyncCommand<DebugCommand.Settings>
             return -1;
         }
 
-        IDebuggerClient c;
-
-        if (Uri.TryCreate(settings.ConnectionString, UriKind.Absolute, out var connectionUri))
-        {
-            if (connectionUri.Scheme == "tcp")
-            {
-                c = new NetDebuggerClient(connectionUri);
-            }
-            else
-            {
-                throw new NotSupportedException();
-            }
-        }
-        else
-        {
-            c = new IrisDebugAdapterClient(settings.ConnectionString);
-        }
+        IDebuggerClient debuggerClient = new IrisDebugAdapterClient(settings.ConnectionString);
 
         DebugSymbolResolver? symbolResolver = null;
 
@@ -49,20 +32,20 @@ public class DebugCommand : AsyncCommand<DebugCommand.Settings>
 
         AnsiConsole.MarkupLineInterpolated($"Connecting to '{settings.ConnectionString}'...");
 
-        if (c is IRemoteDebuggerState remoteDebuggerState)
+        if (debuggerClient is IRemoteDebuggerState remoteDebuggerState)
         {
             remoteDebuggerState.Connected += (s, e) =>
             {
                 AnsiConsole.MarkupLine("[green]Connected[/]");
-                _ = RunDebugConsoleAsync(c, symbolResolver);
+                _ = RunDebugConsoleAsync(debuggerClient, symbolResolver);
             };
         }
         else
         {
-            _ = RunDebugConsoleAsync(c, symbolResolver);
+            _ = RunDebugConsoleAsync(debuggerClient, symbolResolver);
         }
 
-        c.Start();
+        debuggerClient.Start();
 
         await _exit.Task.ConfigureAwait(false);
 
@@ -102,7 +85,7 @@ public class DebugCommand : AsyncCommand<DebugCommand.Settings>
                         SourceMapRecord? sourceMap = null;
 
                         if (symbolResolver is not null)
-                            sourceMap = await symbolResolver.GetForFile(fileName);
+                            sourceMap = await symbolResolver.GetForFileAsync(fileName);
                         
                         if (sourceMap is null)
                         {
@@ -177,6 +160,6 @@ public class DebugCommand : AsyncCommand<DebugCommand.Settings>
 
         [Description("The string used to connect to the debug server.")]
         [CommandOption("-u|--server <serverUri>")]
-        public string ConnectionString { get; init; } = DebugRemoting.DEFAULT_TCP_URI.ToString();
+        public string ConnectionString { get; init; }
     }
 }

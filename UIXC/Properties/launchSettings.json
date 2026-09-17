@@ -3,9 +3,13 @@
         "UIXC": {
             "commandName": "Project",
 
-            "commandLineArgs": "debug -u \\\\.\\pipe\\IrisUIX_OpenZune_WPFHost --symbols E:\\Repos\\ZuneDev\\ZuneUIXTools\\test\\syms --sources E:\\Repos\\ZuneDev\\ZuneUIXTools\\test",
+            //"commandLineArgs": "debug -u \\\\.\\pipe\\IrisUIX_OpenZune_WPFHost --symbols /home/yoshiask/repos/ZuneDev/ZuneUIXTools/test/syms --sources /home/yoshiask/repos/ZuneDev/ZuneUIXTools/test"
             //"commandLineArgs": "decompile E:\\Documents\\REProj\\Zune\\Resources\\ZuneShellResources48\\NOWPLAYINGMUSICBACKGROUND.UIX -l xml -A ZuneShell.dll -A UIXControls.dll -A ZuneDBApi.dll -o E:\\Repos\\ZuneDev\\ZuneUIXTools\\test --symbols E:\\Repos\\ZuneDev\\ZuneUIXTools\\test\\syms",
 
+            //"commandLineArgs": "symres ALBUMSPANEL.UIX 0x1FC -s /home/yoshiask/repos/ZuneDev/ZuneShell.dll/libs/ZuneUIXTools/test/srcmaps --showSnippet"
+            "commandLineArgs": "decompile clr-res://ZuneShell!RCDATA/ALBUMSPANEL.UIX -l xml -I /home/yoshiask/repos/ZuneDev/ZuneShell.dll/ZuneHost/bin/x64/Debug/net8.0 -A ZuneShell.dll -A UIXControls.dll -A ZuneDBApi.dll -A StrixMusic.Sdk.dll --ir res://ZuneShellResources!>clr-res://ZuneShell!RCDATA/ --ir res://ZuneMarketplaceResources!>clr-res://ZuneShell!RCDATA.Marketplace/ --ir res://UIXControls!>clr-res://UIXControls! -o /home/yoshiask/repos/ZuneDev/ZuneShell.dll/libs/ZuneUIXTools/test/srcs --symbols /home/yoshiask/repos/ZuneDev/ZuneShell.dll/libs/ZuneUIXTools/test/srcmaps"
+            //"commandLineArgs": "decompile /home/yoshiask/repos/ZuneDev/ZuneShell.dll/ZuneShell/Resources/RCDATA -l xml -I /home/yoshiask/repos/ZuneDev/ZuneShell.dll/ZuneHost/bin/x64/Debug/net8.0 -A ZuneShell.dll -A UIXControls.dll -A ZuneDBApi.dll -A StrixMusic.Sdk.dll --ir res://ZuneShellResources!>clr-res://ZuneShell!RCDATA/ --ir res://ZuneMarketplaceResources!>clr-res://ZuneShell!RCDATA.Marketplace/ --ir res://UIXControls!>clr-res://UIXControls! -o /home/yoshiask/repos/ZuneDev/ZuneShell.dll/libs/ZuneUIXTools/test/srcs --symbols /home/yoshiask/repos/ZuneDev/ZuneShell.dll/libs/ZuneUIXTools/test/srcmaps"
+            
             //"commandLineArgs": "decompile E:\\Documents\\REProj\\Zune\\Resources\\ZuneMarketplaceResources48\\MarketplaceData.schema.xml -l xml -A ZuneShell.dll -A UIXControls.dll -A ZuneDBApi.dll -o E:\\Repos\\ZuneDev\\ZuneUIXTools\\test",
             //"commandLineArgs": "decompile E:\\Documents\\REProj\\Zune\\Resources\\ZuneShellResources48\\DeviceLandElements.uix -l xml -A ZuneShell.dll -A UIXControls.dll -A ZuneDBApi.dll -o E:\\Repos\\ZuneDev\\ZuneUIXTools\\test",
             //"commandLineArgs": "decompile E:\\Repos\\ZuneDev\\ZuneShell.dll\\libs\\MicrosoftIris\\UIXcontrols\\Resources\\RCDATA\\STYLES.UIX -l xml -A ZuneShell.dll -A UIXControls.dll -A ZuneDBApi.dll -o E:\\Repos\\ZuneDev\\ZuneShell.dll\\ZuneShell\\Resources\\RCDATA\\Dark\\Controls",
@@ -31,8 +35,6 @@
             //"commandLineArgs": "resx -i E:\\Repos\\ZuneDev\\ZuneShell.dll\\ZuneShell\\Resources\\RCDATA\\DARK\\Controls -o E:\\Repos\\ZuneDev\\ZuneShell.dll\\ZuneShell\\Resources\\RCDATA.CONTROLS.DARK.resx",
             //"commandLineArgs": "resx -i E:\\Repos\\ZuneDev\\ZuneShell.dll\\libs\\MicrosoftIris\\UIXControls\\Resources\\RCDATA -o E:\\Repos\\ZuneDev\\ZuneShell.dll\\libs\\MicrosoftIris\\UIXControls\\Resources\\RCDATA.resx",
             //"commandLineArgs": "resx -i E:\\Repos\\ZuneDev\\ZuneShell.dll\\libs\\MicrosoftIris\\UIX\\Resources -o E:\\Repos\\ZuneDev\\ZuneShell.dll\\libs\\MicrosoftIris\\UIX\\RCDATA.resx",
-
-            "workingDirectory": "C:\\Program Files\\Zune"
         }
     }
 }

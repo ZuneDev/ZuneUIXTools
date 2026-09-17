@@ -10,6 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Iris.DebugAdapter.Server.State;
 using Microsoft.Iris.Markup;
+using Microsoft.Iris.Session;
 
 namespace Microsoft.Iris.DebugAdapter.Server;
 
@@ -160,6 +161,11 @@ public class IrisDebugAdapterServer : IDebuggerServer, IRemoteDebuggerState, IDi
 
     public void LogInterpreterExecute(object context, InterpreterEntry entry)
     {
+    }
+
+    public void LogInterpreterException(ErrorRecord errorRecord)
+    {
+        // TODO: Break on exceptions
     }
 
     public void LogDispatcher(string message)

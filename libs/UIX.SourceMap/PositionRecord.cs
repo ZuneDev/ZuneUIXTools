@@ -69,6 +69,17 @@ public record OriginalSpanRecord(uint Line, uint Column, uint EndLine, uint EndC
     
     public bool Contains(PositionRecord position) => Start <= position && position < End;
 
+    public bool Overlaps(PositionRecord start, PositionRecord end) => start <= End && Start <= end;
+    
+    public bool Overlaps(OriginalSpanRecord span) => Overlaps(span.Start, span.End);
+
+    public bool Overlaps(PositionRecord position)
+    {
+        return position is OriginalSpanRecord span
+            ? Overlaps(span.Start, span.End)
+            : Contains(position);
+    }
+
     public long EstimateLength()
     {
         if (StartLine == EndLine)

@@ -22,7 +22,7 @@ internal class StackTraceHandler(ApplicationState appState, DebugSymbolResolver 
             int startLine = 0, startColumn = 0;
             int? endLine = null, endColumn = null;
 
-            var sourceMap = await symbolResolver.GetForFile(loadResultUri, cancellationToken);
+            var sourceMap = await symbolResolver.GetForFileAsync(loadResultUri, cancellationToken);
             if (sourceMap is not null)
             {
                 var mappingRecord = sourceMap.Mappings.GetNearestMappingToSource(new(0, irisStackFrame.CurrentOffset));

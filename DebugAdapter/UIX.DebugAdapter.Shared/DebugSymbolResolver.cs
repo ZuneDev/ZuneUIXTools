@@ -9,6 +9,8 @@ using Microsoft.Iris.Data;
 using Microsoft.Iris.Debug.SourceMap;
 using Microsoft.Iris.Debug.SourceMap.Serialization;
 
+using DapSource = OmniSharp.Extensions.DebugAdapter.Protocol.Models.Source;
+
 namespace Microsoft.Iris.DebugAdapter;
 
 public class DebugSymbolResolver(string symbolDir, string? sourceDir)
@@ -17,7 +19,15 @@ public class DebugSymbolResolver(string symbolDir, string? sourceDir)
     private readonly DirectoryInfo? _sourceDir = sourceDir is not null ? new(sourceDir) : null;
     private readonly Dictionary<string, SourceMapRecord> _sourceMapCache = new();
 
-    public async Task<SourceMapRecord?> GetForFile(string? file, CancellationToken cancellationToken = default)
+    public async Task<SourceMapRecord?> GetForFileAsync(DapSource? source, CancellationToken cancellationToken = default)
+    {
+        if (source is null)
+            return null;
+        
+        return await GetForFileAsync(source.Path ?? source.Name, cancellationToken);
+    }
+    
+    public async Task<SourceMapRecord?> GetForFileAsync(string? file, CancellationToken cancellationToken = default)
     {
         if (file is null)
             return null;

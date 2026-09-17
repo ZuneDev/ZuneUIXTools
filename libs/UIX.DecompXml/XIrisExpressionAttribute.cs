@@ -17,11 +17,11 @@ internal class XIrisExpressionAttribute : XAttribute, IHasSyntax
         if (Syntax is LiteralExpressionSyntax literalSyntax && uixLiteralKinds.Any(k => literalSyntax.IsKind(k)))
         {
             Value = literalSyntax.Token.ValueText;
+            StartColumnAdjustment -= 1;
 
             if (literalSyntax.IsKind(SyntaxKind.StringLiteralExpression))
             {
                 // Account for the deduplicated double quotes
-                StartColumnAdjustment -= 1;
                 LengthAdjustment -= 3;
             }
         }

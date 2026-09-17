@@ -11,7 +11,7 @@ public class ResolveSymbolCommand : AsyncCommand<ResolveSymbolCommand.Settings>
     public override async Task<int> ExecuteAsync(CommandContext context, Settings settings)
     {
         DebugSymbolResolver symbolResolver = new(settings.SymbolDir, settings.SourceDir);
-        var sourceMap = await symbolResolver.GetForFile(settings.FileName);
+        var sourceMap = await symbolResolver.GetForFileAsync(settings.FileName);
         if (sourceMap is null)
         {
             AnsiConsole.MarkupLineInterpolated($"[red]No source map found for '{settings.FileName}'.[/]");

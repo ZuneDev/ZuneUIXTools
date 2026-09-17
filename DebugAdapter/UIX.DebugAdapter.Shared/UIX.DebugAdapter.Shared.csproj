@@ -8,6 +8,7 @@
     <ItemGroup>
         <ProjectReference Include="..\..\libs\MicrosoftIris\UIX\UIX.csproj" />
         <ProjectReference Include="..\..\libs\UIX.SourceMap\UIX.SourceMap.csproj" />
+        <PackageReference Include="OmniSharp.Extensions.DebugAdapter" Version="0.19.9" />
 
         <PackageReference Include="PolySharp" Version="1.15.0">
             <PrivateAssets>all</PrivateAssets>
