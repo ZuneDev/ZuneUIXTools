@@ -57,10 +57,10 @@ internal class BreakpointHandler(DebugSymbolResolver symbolResolver)
         {
             // If no column is specified, get the first location that contains this line
             PositionRecord requestedSourcePosition = new(
-                (uint)requestedBreakpoint.Line,
+                (uint)requestedBreakpoint.Line - 1,
                 requestedBreakpoint.Column is not null
-                    ? (uint)requestedBreakpoint.Column.Value
-                    : uint.MaxValue);
+                    ? (uint)requestedBreakpoint.Column.Value - 1
+                    : 0);
 
             var mappingRecord = sourceMap.Mappings.GetNearestMappingToGenerated(requestedSourcePosition);
             var generatedPosition = mappingRecord.GeneratedPosition;
@@ -74,10 +74,10 @@ internal class BreakpointHandler(DebugSymbolResolver symbolResolver)
             {
                 dapBreakpoint = new()
                 {
-                    Line = (int)sourceSpan.StartLine,
-                    Column = (int)sourceSpan.StartColumn,
-                    EndLine = (int)sourceSpan.EndLine,
-                    EndColumn = (int)sourceSpan.EndColumn,
+                    Line = (int)sourceSpan.StartLine + 1,
+                    Column = (int)sourceSpan.StartColumn + 1,
+                    EndLine = (int)sourceSpan.EndLine + 1,
+                    EndColumn = (int)sourceSpan.EndColumn + 1,
                     Verified = true,
                 };
             }
@@ -85,8 +85,8 @@ internal class BreakpointHandler(DebugSymbolResolver symbolResolver)
             {
                 dapBreakpoint = new()
                 {
-                    Line = (int)mappingRecord.OriginalPosition.Line,
-                    Column = (int)mappingRecord.OriginalPosition.Column,
+                    Line = (int)mappingRecord.OriginalPosition.Line + 1,
+                    Column = (int)mappingRecord.OriginalPosition.Column + 1,
                     Verified = true,
                 };
             }
