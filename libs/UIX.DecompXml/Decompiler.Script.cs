@@ -663,8 +663,6 @@ partial class Decompiler
         return SyntaxTree(root);
     }
 
-    public static string FormatScript(SyntaxTree tree, CancellationToken token = default) => FormatSyntaxNode(tree.GetRoot(token), token);
-
     public static string FormatSyntaxNode(SyntaxNode root, CancellationToken cancellationToken = default)
     {
         return root
@@ -1021,9 +1019,6 @@ partial class Decompiler
         return expr is LiteralExpressionSyntax or IdentifierNameSyntax or ParenthesizedExpressionSyntax or InvocationExpressionSyntax
             or IsPatternExpressionSyntax;
     }
-
-    private record QuickplayPage;
-    private record StartupPage;
 
     private static SyntaxKind OperationToSyntaxKind(OperationType operation)
     {
