@@ -4,11 +4,9 @@ using Microsoft.Iris.DecompXml.Mock;
 using Microsoft.Iris.Markup;
 using System;
 using System.Collections.Generic;
-using System.Globalization;
+using System.Diagnostics;
 using System.Linq;
 using System.Xml.Linq;
-using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Iris.Debug.SourceMap;
 
 namespace Microsoft.Iris.DecompXml;
@@ -23,7 +21,8 @@ public partial class Decompiler
         _context = context;
     }
 
-    public static Decompiler Load(LoadResult loadResult, LoadResult dataTableLoadResult = null)
+    public static Decompiler Load(LoadResult loadResult, LoadResult dataTableLoadResult = null,
+        Action<string> logCallback = null, TraceLevel traceLevel = TraceLevel.Error)
     {
         if (loadResult is not MarkupLoadResult markupLoadResult)
             throw new ArgumentException($"Disassembly can only be performed on markup. Expected '{nameof(MarkupLoadResult)}', got '{loadResult?.GetType().Name}'.", nameof(loadResult));
@@ -31,7 +30,12 @@ public partial class Decompiler
         if (dataTableLoadResult is not MarkupLoadResult and not null)
             throw new ArgumentException($"Data table must be markup. Expected '{nameof(MarkupLoadResult)}', got '{dataTableLoadResult?.GetType().Name}'.", nameof(dataTableLoadResult));
         
-        DecompileContext context = new(markupLoadResult, (MarkupLoadResult)dataTableLoadResult);
+        DecompileContext context = new(markupLoadResult, (MarkupLoadResult)dataTableLoadResult)
+        {
+            TraceLevel = traceLevel,
+        };
+        context.OnLog += logCallback;
+        
         return new(context);
     }
 
@@ -41,12 +45,13 @@ public partial class Decompiler
 
         foreach (var dataMapping in _context.LoadResult.DataMappingsTable ?? [])
         {
-            Console.WriteLine($"Skipping unsupported item: Data mapping {dataMapping.Provider}, {_context.GetQualifiedName(dataMapping.TargetType)}");
+            _context.Log(TraceLevel.Warning,
+                $"Skipping unsupported item: Data mapping {dataMapping.Provider}, {_context.GetQualifiedName(dataMapping.TargetType)}");
         }
 
         foreach (var export in _context.LoadResult.ExportTable.Cast<MarkupTypeSchema>())
         {
-            Console.WriteLine($"Analyzing {_context.GetQualifiedName(export)}...");
+            _context.Log(TraceLevel.Info, $"Analyzing {_context.GetQualifiedName(export)}...");
             
             var name = export.Name;
 
@@ -80,26 +85,26 @@ public partial class Decompiler
 
             if (export.InitializePropertiesOffset is not uint.MaxValue)
             {
-                Console.WriteLine($"Analyzing property initialization @ 0x{export.InitializePropertiesOffset:X} for {name}...");
+                _context.Log(TraceLevel.Info, $"Analyzing property initialization @ 0x{export.InitializePropertiesOffset:X} for {name}...");
                 AnalyzeMethodForInit(export.InitializePropertiesOffset, xExport, export, name + "_prop");
             }
 
             if (export.InitializeLocalsInputOffset is not uint.MaxValue)
             {
-                Console.WriteLine($"Analyzing locals initialization @ 0x{export.InitializeLocalsInputOffset:X} for {name}...");
+                _context.Log(TraceLevel.Info, $"Analyzing locals initialization @ 0x{export.InitializeLocalsInputOffset:X} for {name}...");
                 AnalyzeMethodForInit(export.InitializeLocalsInputOffset, xExport, export, name + "_locl");
             }
 
             foreach (var offset in export.InitialEvaluateOffsets ?? [])
             {
-                Console.WriteLine($"Analyzing initial evaluate @ 0x{offset:X} for {name}...");
+                _context.Log(TraceLevel.Info, $"Analyzing initial evaluate @ 0x{offset:X} for {name}...");
                 var syntaxTree = DecompileScript(offset, export);
                 _context.SetScriptContent(export, offset, syntaxTree);
             }
 
             foreach (var offset in export.FinalEvaluateOffsets ?? [])
             {
-                Console.WriteLine($"Analyzing final evaluate @ 0x{offset:X} for {name}...");
+                _context.Log(TraceLevel.Info, $"Analyzing final evaluate @ 0x{offset:X} for {name}...");
                 var statements = DecompileMethod(offset, export);
                 AddMethodAttribute(statements, "FinalEvaluate");
                 _context.SetScriptContent(export, offset, CreateTree(statements, offset));
@@ -107,7 +112,7 @@ public partial class Decompiler
 
             foreach (var offset in export.RefreshGroupOffsets ?? [])
             {
-                Console.WriteLine($"Analyzing refresh group @ 0x{offset:X} for {name}...");
+                _context.Log(TraceLevel.Info, $"Analyzing refresh group @ 0x{offset:X} for {name}...");
                 AnalyzeRefreshMethod(offset, export, $"{name}_rfsh_0x{offset:X}");
             }
             
@@ -126,7 +131,7 @@ public partial class Decompiler
 
             foreach (var method in export.Methods.OfType<MarkupMethodSchema>())
             {
-                Console.WriteLine($"Analyzing method declaration `{name}.{method.Name}` @ 0x{method.CodeOffset:X}...");
+                _context.Log(TraceLevel.Info, $"Analyzing method declaration `{name}.{method.Name}` @ 0x{method.CodeOffset:X}...");
                 var methodSyntax = DecompileMethodDeclaration(method, export);
                 if (methodSyntax is not null)
                     methodsContent.Add(methodSyntax);
@@ -144,7 +149,7 @@ public partial class Decompiler
 
             if (export.InitializeContentOffset is not uint.MaxValue)
             {
-                Console.WriteLine($"Analyzing content initialization @ 0x{export.InitializeContentOffset:X} for {name}...");
+                _context.Log(TraceLevel.Info, $"Analyzing content initialization @ 0x{export.InitializeContentOffset:X} for {name}...");
                 AnalyzeMethodForInit(export.InitializeContentOffset, xExport, export, name + "_cont");
             }
 
@@ -320,7 +325,7 @@ public partial class Decompiler
                     case OpCode.JumpIfFalse:
                     case OpCode.JumpIfFalsePeek:
                     case OpCode.JumpIfTruePeek:
-                        Console.WriteLine($"Suspicious instruction: {instruction}");
+                        _context.Log(TraceLevel.Warning, $"Suspicious instruction: {instruction}");
 
                         // Ensure stack is in valid state
                         var isPeek = instruction.OpCode is OpCode.JumpIfFalsePeek or OpCode.JumpIfTruePeek or OpCode.JumpIfNullPeek;
@@ -342,12 +347,12 @@ public partial class Decompiler
                     case OpCode.TypeOf:
                     case OpCode.ConvertType:
                         // These instructions only appear in initializers as inline expressions
-                        if (!TryDecompileExpression(instruction, stack))
+                        if (!TryDecompileExpression(instruction, stack, parentSchema: initType))
                             throw new NotImplementedException();
                         break;
 
                     case not OpCode.ReturnVoid:
-                        Console.WriteLine($"Unsupported instruction: {instruction}");
+                        _context.Log(TraceLevel.Warning, $"Unsupported instruction: {instruction}");
                         break;
                 }
             }
@@ -388,15 +393,38 @@ public partial class Decompiler
         obj = UnwrapObject(obj);
         if (obj is XElement xObj)
             return xObj;
+
+        if (obj is System.Collections.IEnumerable enumerableObj)
+        {
+            var xContainer = new XElement(_nsUix + obj.GetType().Name);
+            
+            foreach (var item in enumerableObj)
+            {
+                xContainer.Add(ToXmlElement(item, offset));
+            }
+            
+            return xContainer;
+        }
         
         var type = Disassembler.GuessTypeSchema(obj.GetType(), _context.LoadResult);
 
         xObj = new(_context.GetXName(type));
-        var defaultObj = type.ConstructDefault();
+        var defaultObj = type.HasDefaultConstructor
+            ? type.ConstructDefault()
+            : null;
 
         foreach (var prop in type.Properties)
         {
-            var defaultPropValue = prop.GetValue(defaultObj);
+            object defaultPropValue = null;
+            try
+            {
+                defaultPropValue = prop.GetValue(defaultObj);
+            }
+            catch
+            {
+                // ignored
+            }
+
             var propValue = prop.GetValue(obj);
 
             if (propValue == defaultPropValue || propValue.Equals(defaultPropValue))
@@ -445,7 +473,7 @@ public partial class Decompiler
     {
         XElement xListEntry;
         
-        var expression = IrisExpression.ToSyntax(value.Object, offset, _context, false);
+        var expression = IrisExpression.ToSyntax(value, offset, _context, false);
         if (expression is not null)
         {
             xListEntry = new(_context.GetXName(value.Type));

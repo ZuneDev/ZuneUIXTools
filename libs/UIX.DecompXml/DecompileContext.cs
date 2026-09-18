@@ -5,6 +5,7 @@ using Microsoft.Iris.Asm.Models;
 using Microsoft.Iris.Markup;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Xml.Linq;
@@ -63,7 +64,7 @@ internal class DecompileContext
             [
                 new SourceRecord
                 {
-                    Url = loadResult.Uri
+                    Url = Data.Resource.GetResourceFileName(loadResult.Uri)
                 }
             ],
             []);
@@ -81,10 +82,20 @@ internal class DecompileContext
 
     public MarkupImportTables ImportTables => _loadResult.ImportTables;
 
-    public SourceMapRecord DebugSymbols { get; }
-
     [MemberNotNullWhen(true, nameof(_dataTableLoadResult))]
     private bool UseSharedDataTable => _dataTableLoadResult is not null;
+
+    public SourceMapRecord DebugSymbols { get; }
+
+    public TraceLevel TraceLevel { get; init; } = TraceLevel.Error;
+    
+    public event Action<string> OnLog;
+    
+    public void Log(TraceLevel level, string message)
+    {
+        if (level <= TraceLevel)
+            OnLog?.Invoke(message);
+    }
 
     public Disassembler.RawConstantInfo GetConstant(Operand op) => _constants[((OperandReference)op).Index];
 

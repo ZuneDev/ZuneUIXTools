@@ -8,9 +8,9 @@ using Microsoft.Iris.Markup;
 using Microsoft.Iris.Markup.UIX;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
-using Microsoft.CodeAnalysis.Operations;
 using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 
 namespace Microsoft.Iris.DecompXml;
@@ -33,7 +33,7 @@ partial class Decompiler
         var cfa = new ControlFlowAnalyzer(methodBody);
         var controlBlocks = cfa.ControlBlocks;
         var dotGraph = cfa.SerializeToGraphviz();
-        //Console.WriteLine(dotGraph);
+        _context.Log(TraceLevel.Verbose, dotGraph);
 
         HashSet<uint> foreachLoopHeadOffsets = [];
         
@@ -402,7 +402,7 @@ partial class Decompiler
                         break;
 
                     default:
-                        if (!TryDecompileExpression(instruction, stack, cfa))
+                        if (!TryDecompileExpression(instruction, stack, cfa, export))
                         {
                             var unsupportedComment = Comment($"// Unsupported instruction: {instruction}");
                             cfa.AppendToBlock(EmptyStatement()
@@ -672,7 +672,8 @@ partial class Decompiler
             .ToString();
     }
 
-    private bool TryDecompileExpression(Instruction instruction, Stack<object> stack, ControlFlowAnalyzer cfa = null)
+    private bool TryDecompileExpression(Instruction instruction, Stack<object> stack, ControlFlowAnalyzer cfa = null,
+        MarkupTypeSchema parentSchema = null)
     {
         var opCode = instruction.OpCode;
         var offset = instruction.Offset;
@@ -680,7 +681,7 @@ partial class Decompiler
         switch (opCode)
         {
             case OpCode.PushThis:
-                stack.Push(ThisExpression());
+                stack.Push(IrisObject.Create(ThisExpression(), parentSchema, _context));
                 break;
 
             case OpCode.ConstructObject:
@@ -703,11 +704,13 @@ partial class Decompiler
                     ctorParameters.Reverse();
                 }
 
-                stack.Push(ObjectCreationExpression(
+                var objectCreationExpression = ObjectCreationExpression(
                     IrisExpression.ToSyntax(typeToCtor, null, _context),
                     ArgumentList([..ctorParameters]),
                     null
-                ).WithOffset(offset));
+                ).WithOffset(offset);
+                
+                stack.Push(IrisObject.Create(objectCreationExpression, typeToCtor, _context, parentSchema));
                 break;
 
             case OpCode.MethodInvoke:
@@ -763,7 +766,8 @@ partial class Decompiler
 
                 if (methodSchema.ReturnType != VoidSchema.Type)
                 {
-                    stack.Push(methodResult.WithOffset(offset));
+                    stack.Push(IrisObject.Create(methodResult.WithOffset(offset), methodSchema.ReturnType,
+                        _context, parentSchema));
                 }
                 else
                 {
@@ -772,7 +776,8 @@ partial class Decompiler
 
                 if (opCode is OpCode.MethodInvokePushLastParam or OpCode.MethodInvokeStaticPushLastParam)
                 {
-                    stack.Push(parameters[^1].Expression);
+                    stack.Push(IrisObject.Create(parameters[^1].Expression, methodSchema.ParameterTypes[^1],
+                        _context, parentSchema));
                 }
                 break;
 
@@ -793,7 +798,7 @@ partial class Decompiler
                     IdentifierName(propToGet.Name)
                 ).WithOffset(offset);
 
-                stack.Push(propertyGetExpression);
+                stack.Push(IrisObject.Create(propertyGetExpression, propToGet.PropertyType, _context, parentSchema));
                 break;
 
             case OpCode.Operation:
@@ -804,36 +809,40 @@ partial class Decompiler
                 var typeToCheckFor = _context.GetImportedType(instruction.Operands.First());
                 var objToCheck = stack.Pop();
 
-                stack.Push(IsPatternExpression(
+                var isPatternExpression = IsPatternExpression(
                     IrisExpression.ToSyntax(objToCheck, null, _context),
                     TypePattern(IrisExpression.ToSyntax(typeToCheckFor, null, _context))
-                ).WithOffset(offset));
+                ).WithOffset(offset);
+
+                stack.Push(IrisObject.Create(isPatternExpression, typeToCheckFor, _context, parentSchema));
                 break;
             
             case OpCode.As:
                 typeToCheckFor = _context.GetImportedType(instruction.Operands.First());
                 objToCheck = stack.Pop();
-                
-                stack.Push(BinaryExpression(
+
+                var asExpression = BinaryExpression(
                     SyntaxKind.AsExpression,
                     IrisExpression.ToSyntax(objToCheck, null, _context),
                     IrisExpression.ToSyntax(typeToCheckFor, null, _context)
-                ).WithOffset(offset));
+                ).WithOffset(offset);
+                
+                stack.Push(IrisObject.Create(asExpression, typeToCheckFor, _context, parentSchema));
                 break;
 
             case OpCode.TypeOf:
                 var typeOfSchema = _context.GetImportedType(instruction.Operands.First());
                 var typeOfExpr = TypeOfExpression(IrisExpression.ToSyntax(typeOfSchema, offset, _context));
-                stack.Push(typeOfExpr);
+                stack.Push(IrisObject.Create(typeOfExpr, typeOfSchema, _context, parentSchema));
                 break;
 
             case OpCode.ConvertType:
                 var destinationTypeSchema = _context.GetImportedType(instruction.Operands.First());
-                var typeCastExpr = CastExpression(
+                var typeCastExpr = Parenthesize(CastExpression(
                     IrisExpression.ToSyntax(destinationTypeSchema, null, _context),
                     Parenthesize(IrisExpression.ToSyntax(stack.Pop(), offset, _context))
-                );
-                stack.Push(Parenthesize(typeCastExpr));
+                ));
+                stack.Push(IrisObject.Create(typeCastExpr, destinationTypeSchema, _context, parentSchema));
                 break;
 
             case OpCode.InitializeInstance: // Always handled by ConstructObject
@@ -950,15 +959,6 @@ partial class Decompiler
             negatedExpression = Parenthesize(negatedExpression);
 
         return negatedExpression;
-
-        //dynamic zuneUI = "";
-        //dynamic configuration = "";
-        //if ((zuneUI.ZuneShell.DefaultInstance.CurrentPage is QuickplayPage)
-        //    || ((zuneUI.ZuneShell.DefaultInstance.CurrentPage is StartupPage) && string.IsNullOrEmpty(zuneUI.Shell.SessionStartupPath) && (configuration.ClientConfiguration.Shell.StartupPage == zuneUI.Shell.MainFrame.Quickplay.DefaultUIPath))
-        //    || ((zuneUI.ZuneShell.DefaultInstance.CurrentPage is StartupPage) && (zuneUI.Shell.SessionStartupPath == zuneUI.Shell.MainFrame.Quickplay.DefaultUIPath)))
-        //{
-
-        //}
     }
 
     private static ExpressionSyntax Parenthesize(ExpressionSyntax expression)
