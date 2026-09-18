@@ -1,4 +1,5 @@
 ﻿using System.ComponentModel;
+using System.Diagnostics;
 using Microsoft.Iris.Asm;
 using Microsoft.Iris.Data;
 using Microsoft.Iris.Debug;
@@ -31,48 +32,8 @@ public class DecompileCommand : CompilerCommandBase<DecompileCommand.Settings>
                 AnsiConsole.MarkupLineInterpolated($"[grey]{line}[/]");
             };
         }
-
-        List<string> enumeratedInputs = new(settings.Inputs.Length);
-        foreach (var inputPath in settings.Inputs)
-        {
-            if (!Directory.Exists(inputPath))
-            {
-                enumeratedInputs.Add(inputPath);
-            }
-            else
-            {
-                foreach (var candidateFilePath in Directory.EnumerateFiles(inputPath, "*", SearchOption.AllDirectories))
-                {
-                    if (!File.Exists(candidateFilePath))
-                        continue;
-
-                    var candidateFileExtension = Path.GetExtension(candidateFilePath).ToUpperInvariant();
-                    if (!candidateFileExtension.EndsWith(".UIX") && !candidateFileExtension.EndsWith(".UIB"))
-                        continue;
-
-                    var decompilableFilePath = candidateFilePath;
-                    if (!decompilableFilePath.Contains("://"))
-                        decompilableFilePath = $"file://{decompilableFilePath}";
-                    
-                    enumeratedInputs.Add(decompilableFilePath);
-                }
-            }
-        }
         
-        var inputPaths = settings.Inputs
-            .Select(p => p.Contains("://") ? p : $"file://{p}")
-            .ToList();
-
-        var repoSources = enumeratedInputs.ToList();
-        if (settings.DataTable is not null)
-            repoSources.Add(settings.DataTable);
-        BeginErrorReporting(new IrisSourceRepository(repoSources));
-
-        var loadAssembliesResult = LoadAssemblies(settings);
-        if (loadAssembliesResult < 0)
-            return loadAssembliesResult;
-
-        foreach (var redirectOption in settings.ImportRedirects ?? [])
+        foreach (var redirectOption in settings.ImportRedirects)
         {
             var parts = redirectOption.Split('>');
             ResourceManager.Instance.AddUriRedirect(parts[0], parts[1]);
@@ -80,6 +41,41 @@ public class DecompileCommand : CompilerCommandBase<DecompileCommand.Settings>
 
         MarkupSystem.Startup(true);
         Assembler.RegisterLoader();
+        
+        var loadAssembliesResult = LoadAssemblies(settings);
+        if (loadAssembliesResult < 0)
+            return loadAssembliesResult;
+        
+        var inputPaths = settings.Inputs
+            .Select(p => p.Contains("://") ? p : $"file://{p}")
+            .ToList();
+
+        List<string> enumeratedInputs = new(inputPaths.Count);
+        foreach (var inputPath in inputPaths)
+        {
+            var enumeratedResources = ResourceManager.Instance.EnumerateResources(inputPath, false);
+            if (enumeratedResources is not null)
+            {
+                var compilableResourceUris = enumeratedResources
+                    .Select(r => r.Uri)
+                    .Where(r =>
+                    {
+                        var ext = Path.GetExtension(r).ToUpperInvariant();
+                        return ext.EndsWith(".UIX") || ext.EndsWith(".UIB");
+                    });
+                
+                enumeratedInputs.AddRange(compilableResourceUris);
+                continue;
+            }
+            
+            enumeratedInputs.Add(inputPath);
+        }
+
+        var repoSources = enumeratedInputs.ToList();
+        if (settings.DataTable is not null)
+            repoSources.Add(settings.DataTable);
+        BeginErrorReporting(new IrisSourceRepository(repoSources));
+        
         bool success = false;
 
         // Load the shared data table if one was specified
@@ -106,24 +102,32 @@ public class DecompileCommand : CompilerCommandBase<DecompileCommand.Settings>
         }
         else if (settings.Language == SourceLanguage.Xml)
         {
-            var saveDebugSymbols = settings.SymbolDir is not null;
+            var saveDebugSymbols = false;
+
+            if (settings.SymbolDir is not null)
+            {
+                saveDebugSymbols = true;
+                Directory.CreateDirectory(settings.SymbolDir);
+            }
 
             decompilerMethod = async loadResult =>
             {
-                var decompiler = Decompiler.Load(loadResult);
+                var decompiler = Decompiler.Load(loadResult,
+                    traceLevel: settings.Verbose ? TraceLevel.Verbose : TraceLevel.Error,
+                    logCallback: AnsiConsole.WriteLine);
+                
                 var source = decompiler.DecompileToSource(saveDebugSymbols);
 
-                if (settings.SymbolDir is not null && decompiler.DebugSymbols is not null)
+                if (saveDebugSymbols && decompiler.DebugSymbols is not null)
                 {
-                    var sourceName = Path.GetFileName(loadResult.Uri);
+                    var sourceName = Resource.GetResourceFileName(loadResult.Uri);
                     AnsiConsole.WriteLine($"Writing source map for {sourceName}...");
                     
                     // Figure out suitable base URL
                     var parentDirectory = inputPaths.FirstOrDefault(i => loadResult.Uri.StartsWith(i) && loadResult.Uri.Length > i.Length);
                     var baseUrl = parentDirectory ?? "";
                     
-                    Directory.CreateDirectory(settings.SymbolDir);
-                    var mapPath = Path.Combine(settings.SymbolDir, $"{sourceName}.map");
+                    var mapPath = Path.Combine(settings.SymbolDir!, $"{sourceName}.map");
                     await using var mapStream = File.Create(mapPath);
                     await JsonSourceMapSerializer.SerializeAsync(mapStream, decompiler.DebugSymbols, baseUrl);
                 }
@@ -137,24 +141,32 @@ public class DecompileCommand : CompilerCommandBase<DecompileCommand.Settings>
             goto done;
         }
 
-        foreach (var input in enumeratedInputs)
+        foreach (var inputPath in enumeratedInputs)
         {
             try
             {
-                var uibLoadResult = LoadIrisFile(input, settings);
-                if (uibLoadResult.Status != LoadResultStatus.Success)
-                    throw new Exception($"Failed to load UIB source from {uibLoadResult.ErrorContextUri}");
+                var outputPath = GetOutputPath(settings, inputPath);
+
+                if (!settings.Force && File.Exists(outputPath))
+                {
+                    AnsiConsole.MarkupLineInterpolated($"[yellow]Skipping '{inputPath}' because '{outputPath}' already exists.[/]");
+                    continue;
+                }
+                
+                var uibLoadResult = LoadIrisFile(inputPath, settings);
+                if (uibLoadResult.Status is not LoadResultStatus.Success)
+                    throw new Exception($"Failed to load UIB from {uibLoadResult.ErrorContextUri}");
                 
                 var decompiledSource = await decompilerMethod(uibLoadResult);
 
-                var output = GetOutputPath(settings, input);
-                await File.WriteAllTextAsync(output, decompiledSource);
+                await File.WriteAllTextAsync(outputPath, decompiledSource);
 
-                AnsiConsole.MarkupLineInterpolated($"[green]Decompiled to '{output}'[/]");
+                AnsiConsole.MarkupLineInterpolated($"[green]Decompiled to '{outputPath}'[/]");
                 success = true;
             }
             catch (Exception ex)
             {
+                AnsiConsole.MarkupLineInterpolated($"[red]Decompilation failed for '{inputPath}'[/]");
                 AnsiConsole.WriteException(ex);
                 success = false;
             }
@@ -171,17 +183,18 @@ public class DecompileCommand : CompilerCommandBase<DecompileCommand.Settings>
             AnsiConsole.MarkupLine("[red]Decompilation failed.[/]");
             return -1;
         }
-        else
-        {
-            AnsiConsole.MarkupLine("[green]Decompilation finished.[/]");
-            AnsiConsole.MarkupLine($"[green]Output saved to '{settings.OutputDir}'.[/]");
-            return 0;
-        }
+
+        AnsiConsole.MarkupLine("[green]Decompilation finished.[/]");
+        AnsiConsole.MarkupLineInterpolated($"[green]Output saved to '{settings.OutputDir}'.[/]");
+            
+        if (settings.SymbolDir is not null)
+            AnsiConsole.MarkupLineInterpolated($"[green]Source maps saved to '{settings.SymbolDir}'.[/]");
+        return 0;
     }
 
     private static string GetOutputPath(Settings settings, string inputFilePath)
     {
-        var fileName = Path.GetFileNameWithoutExtension(inputFilePath);//.Replace('!', '/');
+        var fileName = Path.GetFileNameWithoutExtension(Resource.GetResourceFileName(inputFilePath));//.Replace('!', '/');
         var newFileName = $"{fileName}{settings.Language.GetExtension()}";
         var outputFile = Path.Combine(settings.OutputDir, newFileName);
 
@@ -214,5 +227,9 @@ public class DecompileCommand : CompilerCommandBase<DecompileCommand.Settings>
         [Description("The directory to write file symbols to.")]
         [CommandOption("--symbols <symbolOutDir>")]
         public string? SymbolDir { get; init; }
+
+        [Description("Whether to decompile the inputs even if a decompilation result already exists.")]
+        [CommandOption("--force")]
+        public bool Force { get; init; } = false;
     }
 }
