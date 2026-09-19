@@ -213,7 +213,7 @@ public partial class Decompiler
                         if (instruction.OpCode is OpCode.ConstructObjectIndirect)
                         {
                             // TODO: Is this how COBJI is supposed to work?
-                            constructedObjName = stack.Pop().ToString();
+                            constructedObjName = stack.Pop().Unwrap().ToString();
                         }
                         else
                         {
@@ -476,8 +476,9 @@ public partial class Decompiler
         var expression = IrisExpression.ToSyntax(value, offset, _context, false);
         if (expression is not null)
         {
-            xListEntry = new(_context.GetXName(value.Type));
-            xListEntry.Add(new XIrisExpressionAttribute(value.Type.Name, expression));
+            var typeName = _context.GetXName(value.Type);
+            xListEntry = new(typeName);
+            xListEntry.Add(new XIrisExpressionAttribute(typeName, expression));
         }
         else
         {

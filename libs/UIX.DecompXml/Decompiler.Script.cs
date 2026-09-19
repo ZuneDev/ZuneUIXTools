@@ -130,7 +130,7 @@ partial class Decompiler
                         break;
 
                     case OpCode.DiscardValue:
-                        if (stack.Pop() is ExpressionSyntax expr)
+                        if (stack.Pop().Unwrap() is ExpressionSyntax expr)
                         {
                             if (expr is ParenthesizedExpressionSyntax parenExpr)
                                 expr = parenExpr.Expression;
